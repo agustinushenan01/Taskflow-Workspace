@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Project;
+use App\Models\Task;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -13,33 +14,37 @@ class ProjectController extends Controller
 {
     public function index(Request $request): Response
     {
-        $userId =$request->user()->id;
-        $userName =$request->user()->name ?? 'TF';
-        $initials = strtoupper(substr($userName, 0, 2));
+        return $this->dashboard($request);
+    }
 
-        $projects = Project::where('owner_id',$userId)
+    public function dashboard(Request $request): Response
+    {
+        $user = $request->user();
+
+        $projects = Project::with(['owner', 'members', 'tasks'])
+            ->where('owner_id', $user->id)
+            ->orWhereHas('members', fn($q) => $q->where('users.id', $user->id))
             ->latest()
             ->get()
-            ->map(function (Project $project) use ($initials) {
-                $description =$project->description ?? 'Ruang kerja proyek di TaskFlow.';
+            ->map(function (Project $project) {
+                $totalTasks = $project->tasks->count();
+                $doneTasks = $project->tasks->where('column', 'done')->count();
+                $progress = $totalTasks > 0
+                    ? (int) round(($doneTasks / $totalTasks) * 100)
+                    : 0;
 
                 return [
                     'id' => $project->id,
                     'title' => $project->name,
-                    'description' => $description,
-                    'shortDescription' => $description,
-                    'status' => $project->status,
-                    'tag' => 'Sprint #1',
-                    'progressLabel' => 'Progress sprint',
-                    'progress' => 0,
+                    'description' => $project->description ?? 'Ruang kerja proyek di TaskFlow.',
+                    'shortDescription' => str($project->description ?? 'Ruang kerja proyek di TaskFlow.')->limit(70),
+                    'status' => $project->status ?? 'Aktif',
+                    'tag' => 'Workspace',
+                    'progressLabel' => 'Kemajuan',
+                    'progress' => $progress,
                     'deadline' => optional($project->deadline)->format('d M Y') ?? '-',
                     'joinCode' => $project->join_code,
-                    'members' => [
-                        [
-                            'initials' => $initials,
-                            'color' => 'bg-indigo-100 text-indigo-700',
-                        ],
-                    ],
+                    'members' => $this->buildProjectMembers($project),
                     'extraCount' => null,
                 ];
             });
@@ -49,6 +54,221 @@ class ProjectController extends Controller
         ]);
     }
 
+    public function board(Request $request, ?Project $project = null): Response
+    {
+        $user = $request->user();
+
+        $userProjects = Project::with(['owner', 'members'])
+            ->where('owner_id', $user->id)
+            ->orWhereHas('members', fn($q) => $q->where('users.id', $user->id))
+            ->latest()
+            ->get();
+
+        $activeProjectModel = $project ?? $userProjects->first();
+        $members = $activeProjectModel
+            ? $this->buildProjectMembers($activeProjectModel)
+            : [];
+
+        $activeProject = $activeProjectModel ? [
+            'id' => $activeProjectModel->id,
+            'title' => $activeProjectModel->name,
+            'description' => $activeProjectModel->description ?? 'Ruang kerja proyek di TaskFlow.',
+            'status' => $activeProjectModel->status,
+            'deadline' => optional($activeProjectModel->deadline)->format('d M Y') ?? '-',
+            'join_code' => $activeProjectModel->join_code,
+            'members' => $members,
+        ] : null;
+
+        $projectList = $userProjects->map(function (Project $item) {
+            return [
+                'id' => $item->id,
+                'title' => $item->name,
+                'status' => $item->status,
+                'deadline' => optional($item->deadline)->format('d M Y') ?? '-',
+                'join_code' => $item->join_code,
+            ];
+        });
+
+        $projectTasks = $activeProjectModel
+            ? Task::with('user')
+            ->where('project_id', $activeProjectModel->id)
+            ->latest()
+            ->get()
+            ->map(function (Task $task) use ($user, $members) {
+                $taskAssignees = is_array($task->assignees) && count($task->assignees) > 0
+                    ? $task->assignees
+                    : (!empty($members) ? [$members[0]] : []);
+
+                $taskTags = is_array($task->tags) ? $task->tags : [];
+                $actorName = $task->last_actor_name ?? optional($task->user)->name ?? 'Anggota';
+
+                return [
+                    'id' => $task->id,
+                    'column' => $task->column,
+                    'priority' => $task->priority,
+                    'tags' => $taskTags,
+                    'assignees' => $taskAssignees,
+                    'title' => $task->title,
+                    'description' => $task->description ?? 'Tugas pada papan Kanban proyek.',
+                    'dueDate' => $task->due_date_label ?: '-',
+                    'comments' => 0,
+                    'attachments' => 0,
+                    'subtasksDone' => $task->column === 'done' ? 1 : 0,
+                    'subtasksTotal' => 1,
+                    'assigneeInitials' => $task->assignee_initials ?: 'TF',
+                    'isMine' => (int) $task->user_id === (int) $user->id,
+                    'lastActorName' => $actorName,
+                ];
+            })
+            : collect();
+
+        $latestTaskModel = $activeProjectModel
+            ? Task::with('user')
+            ->where('project_id', $activeProjectModel->id)
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->first()
+            : null;
+
+        $latestActivity = $latestTaskModel ? [
+            'actor_name' => $latestTaskModel->last_actor_name ?: (optional($latestTaskModel->user)->name ?: 'Anggota'),
+            'description' => $latestTaskModel->last_activity_label ?: "memperbarui tugas \"{$latestTaskModel->title}\"",
+        ] : null;
+
+        return Inertia::render('Projects/Board', [
+            'activeProject' => $activeProject,
+            'projects' => $projectList,
+            'initialTasks' => $projectTasks,
+            'latestActivity' => $latestActivity,
+        ]);
+    }
+
+    public function storeTask(Request $request, Project $project): RedirectResponse
+    {
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:120'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'column' => ['required', 'in:todo,in_progress,done'],
+            'priority' => ['required', 'in:Tinggi,Sedang,Rendah,Selesai'],
+            'due_date_label' => ['nullable', 'string', 'max:30'],
+            'assignees' => ['nullable', 'array'],
+            'assignees.*.name' => ['required_with:assignees', 'string', 'max:100'],
+            'assignees.*.initials' => ['required_with:assignees', 'string', 'max:5'],
+            'assignees.*.color' => ['nullable', 'string', 'max:50'],
+            'tags' => ['nullable', 'array'],
+            'tags.*' => ['string', 'max:30'],
+        ]);
+
+        $user = $request->user();
+        $actorName = $user->name ?? 'Anggota';
+        $defaultInitials = strtoupper(substr($actorName, 0, 2));
+
+        $assigneesList = !empty($validated['assignees'])
+            ? $validated['assignees']
+            : [[
+                'name' => $actorName,
+                'initials' => $defaultInitials,
+                'color' => 'bg-indigo-100 text-indigo-700',
+            ]];
+
+        $primaryInitials = $assigneesList[0]['initials'] ?? $defaultInitials;
+
+        Task::create([
+            'project_id' => $project->id,
+            'user_id' => $user->id,
+            'last_actor_name' => $actorName,
+            'last_activity_label' => "membuat tugas \"{$validated['title']}\"",
+            'title' => $validated['title'],
+            'description' => $validated['description'] ?? null,
+            'column' => $validated['column'],
+            'priority' => $validated['column'] === 'done' ? 'Selesai' : $validated['priority'],
+            'due_date_label' => $validated['due_date_label'] ?? null,
+            'assignee_initials' => $primaryInitials,
+            'assignees' => $assigneesList,
+            'tags' => $validated['tags'] ?? [],
+        ]);
+
+        return back();
+    }
+
+    public function updateTaskColumn(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+
+        $validated = $request->validate([
+            'column' => ['required', 'in:todo,in_progress,done'],
+        ]);
+
+        $user = $request->user();
+        $actorName = $user->name ?? 'Anggota';
+        $nextColumn = $validated['column'];
+        $nextPriority = $nextColumn === 'done'
+            ? 'Selesai'
+            : ($task->priority === 'Selesai' ? 'Sedang' : $task->priority);
+
+        $columnLabel = match ($nextColumn) {
+            'todo' => 'To Do',
+            'in_progress' => 'In Progress',
+            'done' => 'Done',
+        };
+
+        $task->update([
+            'column' => $nextColumn,
+            'priority' => $nextPriority,
+            'last_actor_name' => $actorName,
+            'last_activity_label' => "memindahkan \"{$task->title}\" ke {$columnLabel}",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function edit(Request $request, Project $project): Response
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
+        return Inertia::render('Projects/Edit', [
+            'project' => [
+                'id' => $project->id,
+                'name' => $project->name,
+                'description' => $project->description ?? '',
+                'deadline' => optional($project->deadline)->format('Y-m-d') ?? '',
+                'status' => $project->status ?? 'Aktif',
+                'join_code' => $project->join_code,
+            ],
+        ]);
+    }
+
+    public function update(Request $request, Project $project): RedirectResponse
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:60'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'deadline' => ['required', 'date'],
+            'status' => ['nullable', 'in:Aktif,Review,Rencana'],
+        ]);
+
+        $project->update([
+            'name' => $validated['name'],
+            'description' => $validated['description'] ?? null,
+            'deadline' => $validated['deadline'],
+            'status' => $validated['status'] ?? $project->status,
+        ]);
+
+        return redirect()->route('dashboard')->with('success', 'Proyek berhasil diperbarui.');
+    }
+
+    public function destroy(Request $request, Project $project): RedirectResponse
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
+        $project->delete();
+
+        return redirect()->route('dashboard')->with('success', 'Proyek berhasil dihapus.');
+    }
+
     public function create(): Response
     {
         return Inertia::render('Projects/Create');
@@ -56,13 +276,13 @@ class ProjectController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $validated =$request->validate([
+        $validated = $request->validate([
             'name' => ['required', 'string', 'max:60'],
             'description' => ['nullable', 'string', 'max:1000'],
             'deadline' => ['required', 'date'],
         ]);
 
-        $joinCode =$this->generateUniqueJoinCode();
+        $joinCode = $this->generateUniqueJoinCode();
 
         $project = Project::create([
             'owner_id' => $request->user()->id,
@@ -81,8 +301,42 @@ class ProjectController extends Controller
             'deadline_formatted' => $project->deadline->format('d M Y'),
             'status' => $project->status,
             'join_code' => $project->join_code,
-            'board_url' => '/dashboard',
+            'board_url' => route('projects.board.show', $project->id),
         ]);
+    }
+
+    public function joinByCode(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'join_code' => ['required', 'string', 'max:20'],
+        ]);
+
+        $raw = strtoupper(preg_replace('/[^A-Z0-9]/', '', $validated['join_code']));
+        $formatted = str_starts_with($raw, 'TF') && strlen($raw) > 2
+            ? 'TF-' . substr($raw, 2)
+            : $raw;
+
+        $project = Project::whereRaw("REPLACE(UPPER(join_code), '-', '') = ?", [$raw])
+            ->orWhere('join_code', $formatted)
+            ->first();
+
+        if (!$project) {
+            return back()->withErrors([
+                'join_code' => 'Kode undangan tidak ditemukan. Periksa kembali kode dari Project Owner.',
+            ]);
+        }
+
+        $user = $request->user();
+
+        if ((int) $project->owner_id !== (int) $user->id) {
+            $project->members()->syncWithoutDetaching([
+                $user->id => ['role' => 'member'],
+            ]);
+        }
+
+        return redirect()
+            ->to("/projects/{$project->id}/board")
+            ->with('success', "Berhasil bergabung ke proyek \"{$project->name}\".");
     }
 
     private function generateUniqueJoinCode(): string
@@ -92,5 +346,42 @@ class ProjectController extends Controller
         } while (Project::where('join_code', $code)->exists());
 
         return $code;
+    }
+
+    private function buildProjectMembers(Project $project): array
+    {
+        $palette = [
+            'bg-indigo-100 text-indigo-700',
+            'bg-emerald-100 text-emerald-700',
+            'bg-amber-100 text-amber-700',
+            'bg-sky-100 text-sky-700',
+            'bg-rose-100 text-rose-700',
+        ];
+
+        $project->loadMissing(['owner', 'members']);
+
+        $users = collect();
+        if ($project->owner) {
+            $users->push($project->owner);
+        }
+        foreach ($project->members as $member) {
+            if (!$users->contains('id', $member->id)) {
+                $users->push($member);
+            }
+        }
+
+        return $users->values()->map(function ($u, $index) use ($palette) {
+            $words = preg_split('/\s+/', trim($u->name ?? 'TF'));
+            $initials = count($words) >= 2
+                ? strtoupper(substr($words[0], 0, 1) . substr($words[1], 0, 1))
+                : strtoupper(substr($u->name ?? 'TF', 0, 2));
+
+            return [
+                'id' => $u->id,
+                'name' => $u->name,
+                'initials' => $initials,
+                'color' => $palette[$index % count($palette)],
+            ];
+        })->all();
     }
 }

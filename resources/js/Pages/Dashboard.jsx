@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Head, Link, usePage } from "@inertiajs/react";
+import { Head, Link, router, usePage } from "@inertiajs/react";
 import {
     Bell,
     Calendar,
@@ -9,9 +9,11 @@ import {
     KeyRound,
     LayoutGrid,
     MoreVertical,
+    Pencil,
     Plus,
     Search,
     SquareKanban,
+    Trash2,
     User,
     Users,
     X,
@@ -23,6 +25,40 @@ export default function Dashboard({ initialProjects = [] }) {
     const { props } = usePage();
     const userName = props?.auth?.user?.name || "Siti Rahma";
 
+    const [joinProcessing, setJoinProcessing] = useState(false);
+    const [joinError, setJoinError] = useState("");
+
+    const handleOpenJoinModalWithCode = (e) => {
+        e.preventDefault();
+        setJoinError("");
+        setJoinModalOpen(true);
+    };
+
+    const handleConfirmJoinProject = (code) => {
+        setJoinError("");
+        setJoinProcessing(true);
+
+        router.post(
+            "/projects/join",
+            { join_code: code },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setJoinProcessing(false);
+                    setJoinModalOpen(false);
+                    setJoinCodeInput("");
+                },
+                onError: (errs) => {
+                    setJoinProcessing(false);
+                    setJoinError(
+                        errs?.join_code ||
+                            "Kode undangan tidak valid atau tidak ditemukan.",
+                    );
+                },
+            },
+        );
+    };
+
     const [projects, setProjects] = useState(
         Array.isArray(initialProjects) ? initialProjects : [],
     );
@@ -32,12 +68,28 @@ export default function Dashboard({ initialProjects = [] }) {
     const [feedbackMessage, setFeedbackMessage] = useState("");
     const [mobileBottomTab, setMobileBottomTab] = useState("dashboard");
     const [joinModalOpen, setJoinModalOpen] = useState(false);
+    const [openMenuProjectId, setOpenMenuProjectId] = useState(null);
 
     useEffect(() => {
         if (Array.isArray(initialProjects)) {
             setProjects(initialProjects);
         }
     }, [initialProjects]);
+
+    const handleDeleteProject = (project) => {
+        setOpenMenuProjectId(null);
+        if (!window.confirm(`Hapus proyek "${project.title}"?`)) return;
+
+        router.delete(`/projects/${project.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setProjects((prev) => prev.filter((p) => p.id !== project.id));
+                setFeedbackMessage(
+                    `Proyek "${project.title}" berhasil dihapus.`,
+                );
+            },
+        });
+    };
 
     const filteredProjects = useMemo(() => {
         return projects.filter((project) => {
@@ -57,53 +109,6 @@ export default function Dashboard({ initialProjects = [] }) {
         (p) => p.status === "Aktif",
     ).length;
 
-    const handleJoinByCode = (e) => {
-        e.preventDefault();
-        const cleaned = joinCodeInput.trim().toUpperCase();
-        if (!cleaned) {
-            setFeedbackMessage(
-                "Masukkan kode undangan proyek terlebih dahulu.",
-            );
-            return;
-        }
-
-        const matched = projects.find(
-            (p) =>
-                (p.joinCode || "").replace("-", "") ===
-                cleaned.replace("-", ""),
-        );
-
-        if (matched) {
-            setFeedbackMessage(
-                `Berhasil terhubung ke ruang kerja "${matched.title}" (${matched.joinCode}).`,
-            );
-        } else {
-            const joinedProject = {
-                id: Date.now(),
-                title: `Proyek Tim (${cleaned})`,
-                description:
-                    "Ruang kerja kolaborasi tim yang diikuti melalui kode undangan.",
-                shortDescription:
-                    "Ruang kerja tim yang diikuti via kode undangan...",
-                status: "Aktif",
-                tag: "Tim Kolaborasi",
-                progressLabel: "Progress sprint",
-                progress: 0,
-                deadline: "15 Apr 2026",
-                joinCode: cleaned,
-                members: [
-                    { initials: "SR", color: "bg-indigo-100 text-indigo-700" },
-                ],
-                extraCount: null,
-            };
-            setProjects((prev) => [joinedProject, ...prev]);
-            setFeedbackMessage(
-                `Berhasil bergabung ke proyek dengan kode ${cleaned}.`,
-            );
-        }
-
-        setJoinCodeInput("");
-    };
 
     const getStatusBadgeStyle = (status) => {
         if (status === "Aktif") {
@@ -149,12 +154,12 @@ export default function Dashboard({ initialProjects = [] }) {
                                 >
                                     Dashboard
                                 </Link>
-                                <a
-                                    href="#daftar-proyek"
+                                <Link
+                                    href="/board"
                                     className="px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium transition"
                                 >
                                     Papan Tugas
-                                </a>
+                                </Link>
                                 <a
                                     href="#kolaborasi-instan"
                                     className="px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium transition"
@@ -285,13 +290,17 @@ export default function Dashboard({ initialProjects = [] }) {
                         </div>
 
                         <div className="hidden md:flex items-center gap-2.5 shrink-0">
-                            <a
-                                href="#kolaborasi-instan"
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setJoinError("");
+                                    setJoinModalOpen(true);
+                                }}
                                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
                             >
                                 <KeyRound className="w-3.5 h-3.5 text-slate-500" />
                                 <span>Masukkan Kode Undangan</span>
-                            </a>
+                            </button>
 
                             <Link
                                 href="/projects/create"
@@ -483,7 +492,12 @@ export default function Dashboard({ initialProjects = [] }) {
                                     {filteredProjects.map((project) => (
                                         <article
                                             key={project.id}
-                                            className="rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-[0_2px_10px_rgba(15,23,42,0.02)] hover:border-slate-300 transition flex flex-col justify-between"
+                                            onClick={() =>
+                                                router.visit(
+                                                    `/projects/${project.id}/board`,
+                                                )
+                                            }
+                                            className="relative cursor-pointer rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-[0_2px_10px_rgba(15,23,42,0.02)] hover:border-indigo-300 transition flex flex-col justify-between"
                                         >
                                             <div>
                                                 <div className="flex items-center justify-between gap-2 mb-3">
@@ -500,18 +514,63 @@ export default function Dashboard({ initialProjects = [] }) {
                                                         </span>
                                                     </div>
 
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            setFeedbackMessage(
-                                                                `${project.title} — Kode Join: ${project.joinCode}`,
-                                                            )
+                                                    <div
+                                                        className="relative"
+                                                        onClick={(e) =>
+                                                            e.stopPropagation()
                                                         }
-                                                        aria-label={`Opsi proyek ${project.title}`}
-                                                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
                                                     >
-                                                        <MoreVertical className="w-4 h-4" />
-                                                    </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setOpenMenuProjectId(
+                                                                    (prev) =>
+                                                                        prev ===
+                                                                        project.id
+                                                                            ? null
+                                                                            : project.id,
+                                                                )
+                                                            }
+                                                            aria-label={`Opsi proyek ${project.title}`}
+                                                            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                                                        >
+                                                            <MoreVertical className="w-4 h-4" />
+                                                        </button>
+
+                                                        {openMenuProjectId ===
+                                                            project.id && (
+                                                            <div className="absolute right-0 mt-1 w-32 rounded-xl border border-slate-200 bg-white py-1 shadow-lg z-20 text-xs">
+                                                                <Link
+                                                                    href={`/projects/${project.id}/edit`}
+                                                                    onClick={() =>
+                                                                        setOpenMenuProjectId(
+                                                                            null,
+                                                                        )
+                                                                    }
+                                                                    className="flex items-center gap-2 px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium"
+                                                                >
+                                                                    <Pencil className="w-3.5 h-3.5 text-slate-500" />
+                                                                    <span>
+                                                                        Edit
+                                                                    </span>
+                                                                </Link>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        handleDeleteProject(
+                                                                            project,
+                                                                        )
+                                                                    }
+                                                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-rose-600 hover:bg-rose-50 font-medium text-left"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                    <span>
+                                                                        Hapus
+                                                                    </span>
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
 
                                                 <h3 className="text-sm sm:text-base font-bold text-slate-900">
@@ -581,7 +640,7 @@ export default function Dashboard({ initialProjects = [] }) {
                         className="rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5"
                     >
                         <form
-                            onSubmit={handleJoinByCode}
+                            onSubmit={handleOpenJoinModalWithCode}
                             className="flex flex-col md:flex-row md:items-center justify-between gap-4"
                         >
                             <div>
@@ -666,8 +725,8 @@ export default function Dashboard({ initialProjects = [] }) {
                             <span>Dashboard</span>
                         </button>
 
-                        <a
-                            href="#daftar-proyek"
+                        <Link
+                            href="/board"
                             onClick={() => setMobileBottomTab("papan")}
                             className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
                                 mobileBottomTab === "papan"
@@ -677,7 +736,7 @@ export default function Dashboard({ initialProjects = [] }) {
                         >
                             <SquareKanban className="w-4 h-4 mb-0.5" />
                             <span>Papan</span>
-                        </a>
+                        </Link>
 
                         <a
                             href="#kolaborasi-instan"
@@ -701,62 +760,19 @@ export default function Dashboard({ initialProjects = [] }) {
                         </Link>
                     </div>
                 </nav>
-            </div>
-            <JoinProjectModal
+
+                <JoinProjectModal
                     open={joinModalOpen}
-                    onClose={() => setJoinModalOpen(false)}
+                    onClose={() => {
+        setJoinModalOpen(false);
+        setJoinError("");
+    }}
                     initialCode={joinCodeInput}
-                    onSubmitCode={(code) => {
-                        const cleaned = (code || '').trim().toUpperCase();
-                        if (!cleaned) {
-                            setFeedbackMessage(
-                                'Masukkan kode undangan proyek terlebih dahulu.'
-                            );
-                            return;
-                        }
-
-                        const matched = projects.find(
-                            (p) =>
-                                (p.joinCode || '').replace('-', '') ===
-                                cleaned.replace('-', '')
-                        );
-
-                        if (matched) {
-                            setFeedbackMessage(
-                                `Berhasil terhubung ke ruang kerja "${matched.title}" (${matched.joinCode}).`
-                            );
-                        } else {
-                            const joinedProject = {
-                                id: Date.now(),
-                                title: `Proyek Tim (${cleaned})`,
-                                description:
-                                    'Ruang kerja kolaborasi tim yang diikuti melalui kode undangan.',
-                                shortDescription:
-                                    'Ruang kerja tim yang diikuti via kode undangan...',
-                                status: 'Aktif',
-                                tag: 'Tim Kolaborasi',
-                                progressLabel: 'Progress sprint',
-                                progress: 0,
-                                deadline: '2026-12-22',
-                                joinCode: cleaned,
-                                members: [
-                                    {
-                                        initials: 'SR',
-                                        color: 'bg-indigo-100 text-indigo-700',
-                                    },
-                                ],
-                                extraCount: null,
-                            };
-                            setProjects((prev) => [joinedProject, ...prev]);
-                            setFeedbackMessage(
-                                `Berhasil bergabung ke proyek dengan kode ${cleaned}.`
-                            );
-                        }
-
-                        setJoinCodeInput('');
-                        setJoinModalOpen(false);
-                    }}
+                    processing={joinProcessing}
+                    errorMessage={joinError}
+                    onSubmitCode={handleConfirmJoinProject}
                 />
+            </div>
         </>
     );
 }
