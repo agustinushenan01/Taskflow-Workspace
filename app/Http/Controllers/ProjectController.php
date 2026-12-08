@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ProjectController extends Controller
 {
@@ -382,6 +383,370 @@ class ProjectController extends Controller
         ]);
     }
 
+    public function showTask(Request $request, Project $project, Task $task): Response
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $user = $request->user();
+        $project->loadMissing(['owner', 'members']);
+        $task->loadMissing('user');
+
+        $projectMembers = $this->buildProjectMembers($project);
+
+        $subtasks = \Illuminate\Support\Facades\Schema::hasTable('task_subtasks')
+            ? \Illuminate\Support\Facades\DB::table('task_subtasks')
+                ->where('task_id', $task->id)
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get()
+                ->map(fn($row) => [
+                    'id' => $row->id,
+                    'title' => $row->title,
+                    'is_completed' => (bool) $row->is_completed,
+                ])->all()
+            : [];
+
+        $comments = \Illuminate\Support\Facades\Schema::hasTable('task_comments')
+            ? \Illuminate\Support\Facades\DB::table('task_comments')
+                ->where('task_id', $task->id)
+                ->orderBy('id')
+                ->get()
+                ->map(function ($row) {
+                    $words = preg_split('/\s+/', trim($row->author_name ?? 'TF'));
+                    $initials = count($words) >= 2
+                        ? strtoupper(mb_substr($words[0], 0, 1) . mb_substr($words[1], 0, 1))
+                        : strtoupper(mb_substr($row->author_name ?? 'TF', 0, 2));
+
+                    $created = $row->created_at ? \Carbon\Carbon::parse($row->created_at) : now();
+
+                    return [
+                        'id' => $row->id,
+                        'author_name' => $row->author_name,
+                        'initials' => $initials,
+                        'body' => $row->body,
+                        'time_label' => $created->diffForHumans(),
+                    ];
+                })->all()
+            : [];
+
+        $attachments = \Illuminate\Support\Facades\Schema::hasTable('task_attachments')
+            ? \Illuminate\Support\Facades\DB::table('task_attachments')
+                ->where('task_id', $task->id)
+                ->orderByDesc('id')
+                ->get()
+                ->map(function ($row) use ($project, $task) {
+                    $sizeKb = ($row->file_size ?? 0) / 1024;
+                    $sizeLabel = $sizeKb >= 1024
+                        ? number_format($sizeKb / 1024, 1) . ' MB'
+                        : max(1, (int) round($sizeKb)) . ' KB';
+
+                    $updated = $row->updated_at ? \Carbon\Carbon::parse($row->updated_at) : now();
+                    $updatedLabel = $updated->isYesterday()
+                        ? 'Diperbarui kemarin'
+                        : 'Diperbarui ' . $updated->diffForHumans();
+
+                    return [
+                        'id' => $row->id,
+                        'file_name' => $row->file_name,
+                        'mime_type' => $row->mime_type,
+                        'meta_label' => "{$sizeLabel} • {$updatedLabel}",
+                        'download_url' => route('projects.tasks.attachments.download', [$project->id, $task->id, $row->id]),
+                    ];
+                })->all()
+            : [];
+
+        $createdAtFormatted = $task->created_at
+            ? $task->created_at->format('d M Y, H:i')
+            : '-';
+        $updatedAtFormatted = $task->updated_at
+            ? ($task->updated_at->isToday()
+                ? 'Hari ini, ' . $task->updated_at->format('H:i')
+                : $task->updated_at->format('d M Y, H:i'))
+            : '-';
+
+        $primaryTag = is_array($task->tags) && count($task->tags) > 0
+            ? strtoupper($task->tags[0])
+            : 'BACK-END';
+
+        return Inertia::render('Projects/TaskDetail', [
+            'project' => [
+                'id' => $project->id,
+                'title' => $project->name,
+                'subtitle' => $project->description ?: 'Ruang Kerja Proyek',
+                'join_code' => $project->join_code,
+                'members' => $projectMembers,
+            ],
+            'task' => [
+                'id' => $task->id,
+                'code' => 'TKF-' . str_pad((string) $task->id, 4, '0', STR_PAD_LEFT),
+                'category_label' => "TUGAS TEKNIS • {$primaryTag}",
+                'title' => $task->title,
+                'description' => $task->description ?: 'Belum ada deskripsi tugas.',
+                'column' => $task->column,
+                'priority' => $task->priority,
+                'due_date_label' => $task->due_date_label ?: '-',
+                'assignees' => is_array($task->assignees) ? $task->assignees : [],
+                'tags' => is_array($task->tags) ? $task->tags : [],
+                'created_at_label' => $createdAtFormatted,
+                'updated_at_label' => $updatedAtFormatted,
+            ],
+            'subtasks' => $subtasks,
+            'comments' => $comments,
+            'attachments' => $attachments,
+            'currentUser' => [
+                'id' => $user->id,
+                'name' => $user->name,
+            ],
+        ]);
+    }
+
+    public function storeSubtask(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:255'],
+        ]);
+
+        $maxOrder = (int) \Illuminate\Support\Facades\DB::table('task_subtasks')
+            ->where('task_id', $task->id)
+            ->max('sort_order');
+
+        \Illuminate\Support\Facades\DB::table('task_subtasks')->insert([
+            'task_id' => $task->id,
+            'title' => trim($validated['title']),
+            'is_completed' => false,
+            'sort_order' => $maxOrder + 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $task->update([
+            'last_actor_name' => $request->user()->name ?? 'Anggota',
+            'last_activity_label' => "menambah subtugas pada \"{$task->title}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function toggleSubtask(Request $request, Project $project, Task $task, int $subtask): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $row = \Illuminate\Support\Facades\DB::table('task_subtasks')
+            ->where('id', $subtask)
+            ->where('task_id', $task->id)
+            ->first();
+
+        abort_unless($row, 404);
+
+        \Illuminate\Support\Facades\DB::table('task_subtasks')
+            ->where('id', $subtask)
+            ->where('task_id', $task->id)
+            ->update([
+                'is_completed' => !(bool) $row->is_completed,
+                'updated_at' => now(),
+            ]);
+
+        $task->update([
+            'last_actor_name' => $request->user()->name ?? 'Anggota',
+            'last_activity_label' => "memperbarui subtugas \"{$row->title}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function destroySubtask(Request $request, Project $project, Task $task, int $subtask): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $subtaskQuery = \Illuminate\Support\Facades\DB::table('task_subtasks')
+            ->where('id', $subtask)
+            ->where('task_id', $task->id);
+
+        abort_unless($subtaskQuery->exists(), 404);
+        $subtaskQuery->delete();
+
+        $task->touch();
+
+        return back();
+    }
+
+    public function storeComment(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $user = $request->user();
+
+        \Illuminate\Support\Facades\DB::table('task_comments')->insert([
+            'task_id' => $task->id,
+            'user_id' => $user->id,
+            'author_name' => $user->name ?? 'Anggota',
+            'body' => trim($validated['body']),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $task->update([
+            'last_actor_name' => $user->name ?? 'Anggota',
+            'last_activity_label' => "menulis catatan pada \"{$task->title}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function storeAttachment(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'max:20480'],
+        ]);
+
+        $uploaded = $validated['file'];
+        $originalName = $uploaded->getClientOriginalName();
+        $storedPath = $uploaded->store("task-attachments/{$project->id}/{$task->id}", 'local');
+        abort_unless(is_string($storedPath), 500);
+
+        \Illuminate\Support\Facades\DB::table('task_attachments')->insert([
+            'task_id' => $task->id,
+            'uploaded_by' => $request->user()->id,
+            'file_name' => $originalName,
+            'file_path' => $storedPath,
+            'mime_type' => $uploaded->getClientMimeType(),
+            'file_size' => $uploaded->getSize() ?? 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $task->update([
+            'last_actor_name' => $request->user()->name ?? 'Anggota',
+            'last_activity_label' => "mengunggah lampiran \"{$originalName}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function downloadAttachment(
+        Request $request,
+        Project $project,
+        Task $task,
+        int $attachment,
+    ): BinaryFileResponse {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $row = \Illuminate\Support\Facades\DB::table('task_attachments')
+            ->where('id', $attachment)
+            ->where('task_id', $task->id)
+            ->first();
+
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        abort_unless($row && $disk->exists($row->file_path), 404);
+
+        return response()->download($disk->path($row->file_path), $row->file_name);
+    }
+
+    public function destroyAttachment(Request $request, Project $project, Task $task, int $attachment): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $row = \Illuminate\Support\Facades\DB::table('task_attachments')
+            ->where('id', $attachment)
+            ->where('task_id', $task->id)
+            ->first();
+
+        abort_unless($row, 404);
+
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        if ($row->file_path && $disk->exists($row->file_path)) {
+            abort_unless($disk->delete($row->file_path), 500);
+        }
+
+        \Illuminate\Support\Facades\DB::table('task_attachments')
+            ->where('id', $attachment)
+            ->delete();
+
+        $task->update([
+            'last_actor_name' => $request->user()->name ?? 'Anggota',
+            'last_activity_label' => "menghapus lampiran \"{$row->file_name}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function addTaskAssignee(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $validated = $request->validate([
+            'member_initials' => ['required', 'string', 'max:10'],
+        ]);
+
+        $members = $this->buildProjectMembers($project);
+        $chosen = collect($members)->firstWhere('initials', $validated['member_initials']);
+
+        abort_unless($chosen, 404);
+
+        $current = is_array($task->assignees) ? $task->assignees : [];
+        $exists = collect($current)->contains(fn($assignee) => ($assignee['initials'] ?? '') === $chosen['initials']);
+        if (!$exists) {
+            $current[] = $chosen;
+            $task->update([
+                'assignee_initials' => $current[0]['initials'] ?? null,
+                'assignees' => $current,
+                'last_actor_name' => $request->user()->name ?? 'Anggota',
+                'last_activity_label' => "menugaskan {$chosen['name']} pada \"{$task->title}\"",
+            ]);
+            $task->touch();
+        }
+
+        return back();
+    }
+
+    public function removeTaskAssignee(Request $request, Project $project, Task $task, string $memberKey): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+        $this->authorizeProjectAccess($request, $project);
+
+        $current = is_array($task->assignees) ? $task->assignees : [];
+        $filtered = array_values(array_filter($current, function ($assignee) use ($memberKey) {
+            $idMatch = isset($assignee['id']) && (string) $assignee['id'] === $memberKey;
+            $initialsMatch = isset($assignee['initials']) && (string) $assignee['initials'] === $memberKey;
+
+            return !$idMatch && !$initialsMatch;
+        }));
+
+        abort_unless(count($filtered) < count($current), 404);
+
+        $task->update([
+            'assignees' => $filtered,
+            'assignee_initials' => $filtered[0]['initials'] ?? null,
+            'last_actor_name' => $request->user()->name ?? 'Anggota',
+            'last_activity_label' => "memperbarui penanggung jawab \"{$task->title}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
     public function create(): Response
     {
         return Inertia::render('Projects/Create');
@@ -470,6 +835,17 @@ class ProjectController extends Controller
         } while (Project::where('join_code', $code)->exists());
 
         return $code;
+    }
+
+    private function authorizeProjectAccess(Request $request, Project $project): void
+    {
+        $user = $request->user();
+        $isOwner = (int) $project->owner_id === (int) $user->id;
+
+        abort_unless(
+            $isOwner || $project->members()->where('users.id', $user->id)->exists(),
+            403,
+        );
     }
 
     private function buildProjectMembers(Project $project): array

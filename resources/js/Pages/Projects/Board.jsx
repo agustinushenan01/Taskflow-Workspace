@@ -958,7 +958,14 @@ export default function Board({
                                                         return (
                                                             <article
                                                                 key={task.id}
-                                                                className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.02)] hover:border-slate-300 transition space-y-2.5"
+                                                                onClick={() => {
+                                                                    if (activeProject?.id) {
+                                                                        router.visit(
+                                                                            `/projects/${activeProject.id}/tasks/${task.id}`,
+                                                                        );
+                                                                    }
+                                                                }}
+                                                                className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.02)] hover:border-slate-300 transition space-y-2.5 cursor-pointer"
                                                             >
                                                                 <div className="flex items-center justify-between gap-1.5">
                                                                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -998,6 +1005,9 @@ export default function Board({
                                                                             value={
                                                                                 task.column
                                                                             }
+                                                                            onClick={(e) =>
+                                                                                e.stopPropagation()
+                                                                            }
                                                                             onChange={(
                                                                                 e,
                                                                             ) =>
@@ -1030,7 +1040,17 @@ export default function Board({
                                                                 </div>
 
                                                                 <div>
-                                                                    <h3 className="text-xs font-bold text-slate-900">
+                                                                    <h3
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            if (activeProject?.id) {
+                                                                                router.visit(
+                                                                                    `/projects/${activeProject.id}/tasks/${task.id}`,
+                                                                                );
+                                                                            }
+                                                                        }}
+                                                                        className="text-xs font-bold text-slate-900 hover:text-[#3B30D1] cursor-pointer transition"
+                                                                    >
                                                                         {
                                                                             task.title
                                                                         }
@@ -1182,7 +1202,14 @@ export default function Board({
                                         return (
                                             <article
                                                 key={task.id}
-                                                className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-2.5 shadow-[0_1px_4px_rgba(15,23,42,0.02)]"
+                                                onClick={() => {
+                                                    if (activeProject?.id) {
+                                                        router.visit(
+                                                            `/projects/${activeProject.id}/tasks/${task.id}`,
+                                                        );
+                                                    }
+                                                }}
+                                                className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-2.5 shadow-[0_1px_4px_rgba(15,23,42,0.02)] cursor-pointer"
                                             >
                                                 <div className="flex items-center justify-between gap-2">
                                                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -1208,7 +1235,8 @@ export default function Board({
                                                     <div className="flex items-center gap-1">
                                                         <button
                                                             type="button"
-                                                            onClick={() =>
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
                                                                 moveTaskColumn(
                                                                     task.id,
                                                                     task.column ===
@@ -1218,8 +1246,8 @@ export default function Board({
                                                                             "in_progress"
                                                                           ? "done"
                                                                           : "todo",
-                                                                )
-                                                            }
+                                                                );
+                                                            }}
                                                             aria-label="Ubah status tugas"
                                                             className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] text-slate-600"
                                                         >
@@ -1230,7 +1258,17 @@ export default function Board({
                                                 </div>
 
                                                 <div>
-                                                    <h3 className="text-xs font-bold text-slate-900">
+                                                    <h3
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            if (activeProject?.id) {
+                                                                router.visit(
+                                                                    `/projects/${activeProject.id}/tasks/${task.id}`,
+                                                                );
+                                                            }
+                                                        }}
+                                                        className="text-xs font-bold text-slate-900 hover:text-[#3B30D1] cursor-pointer transition"
+                                                    >
                                                         {task.title}
                                                     </h3>
                                                     <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">
