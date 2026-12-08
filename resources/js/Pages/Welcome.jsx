@@ -1,4 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
+import Navbar from '@/Components/Navbar';
 import {
     ArrowRight,
     Columns3,
@@ -12,107 +13,51 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
         <>
             <Head title="TaskFlow — Kelola Proyek Tim Tanpa Kompleksitas Berlebihan" />
 
-            <div className="min-h-screen bg-white text-slate-900 flex flex-col selection:bg-indigo-100 selection:text-indigo-700">
-                {/* Navbar Atas */}
-                <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-100">
-                    <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-8">
-                            <Link href="/" className="flex items-center gap-2.5 font-bold text-base text-slate-900">
-                                <span className="w-7 h-7 rounded-lg bg-[#3B30D1] text-white flex items-center justify-center text-sm font-extrabold">
-                                    T
-                                </span>
-                                <span>TaskFlow</span>
-                            </Link>
-
-                            <nav className="hidden sm:flex items-center gap-6 text-sm">
-                                <Link
-                                    href="/"
-                                    className="font-semibold text-[#3B30D1]"
-                                >
-                                    Home
-                                </Link>
-                                <Link
-                                    href={route('documentation')}
-                                    className="text-slate-500 hover:text-slate-900 transition"
-                                >
-                                    Documentation
-                                </Link>
-                            </nav>
-                        </div>
-
-                        <div className="flex items-center gap-2.5">
-                            {auth?.user ? (
-                                <Link
-                                    href={route('dashboard')}
-                                    className="px-4 py-2 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] text-white text-sm font-semibold transition"
-                                >
-                                    Dashboard
-                                </Link>
-                            ) : (
-                                <>
-                                    {canLogin && (
-                                        <Link
-                                            href={route('login')}
-                                            className="px-3.5 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-xs sm:text-sm font-medium text-slate-700 transition"
-                                        >
-                                            Login
-                                        </Link>
-                                    )}
-                                    {canRegister && (
-                                        <Link
-                                            href={route('register')}
-                                            className="px-3.5 py-1.5 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] text-white text-xs sm:text-sm font-semibold transition"
-                                        >
-                                            Register
-                                        </Link>
-                                    )}
-                                </>
-                            )}
-                        </div>
-                    </div>
-                </header>
+            <div className="min-h-screen bg-white text-slate-900 flex flex-col selection:bg-indigo-100 selection:text-indigo-700 overflow-x-hidden">
+                {/* Navbar Reusable (Burger Menu di Mobile) */}
+                <Navbar canLogin={canLogin} canRegister={canRegister} />
 
                 {/* Konten Utama */}
                 <main className="flex-1">
                     {/* Hero Section */}
-                    <section className="max-w-5xl mx-auto px-4 sm:px-6 pt-12 pb-10 text-center">
-                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50/80 border border-indigo-100 text-[11px] font-medium text-[#3B30D1] mb-5">
+                    <section className="max-w-5xl mx-auto px-4 sm:px-6 pt-10 sm:pt-12 pb-8 sm:pb-10 text-center">
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50/80 border border-indigo-100 text-[11px] font-medium text-[#3B30D1] mb-4 sm:mb-5">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#3B30D1]" />
                             <span>Manajemen Proyek Kolaboratif Minimalis</span>
                         </div>
 
-                        <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.15] max-w-3xl mx-auto">
+                        <h1 className="text-2xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.2] max-w-3xl mx-auto">
                             Kelola Proyek Tim Tanpa Kompleksitas Berlebihan
                         </h1>
 
-                        <p className="mt-4 text-sm sm:text-base text-slate-500 max-w-xl mx-auto leading-relaxed">
+                        <p className="mt-3.5 sm:mt-4 text-xs sm:text-base text-slate-500 max-w-xl mx-auto leading-relaxed">
                             Atur ruang kerja, bagikan 6-digit Join Code, dan pantau progres tugas dalam papan Kanban 3 kolom yang bersih dan intuitif.
                         </p>
 
-                        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                        <div className="mt-6 sm:mt-7 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3 max-w-xs sm:max-w-none mx-auto">
                             <Link
-                                href={canRegister ? route('register') : (canLogin ? route('login') : '#')}
-                                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] text-white text-sm font-semibold shadow-sm transition"
+                                href={auth?.user ? '/dashboard' : '/register'}
+                                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] text-white text-sm font-semibold shadow-sm transition"
                             >
-                                <span>Mulai Gratis</span>
+                                <span>{auth?.user ? 'Buka Dashboard' : 'Mulai Gratis'}</span>
                                 <ArrowRight className="w-4 h-4" />
                             </Link>
 
-                            <a
-                                href="#fitur"
+                            <Link
+                                href="/documentation"
                                 className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium transition"
                             >
                                 Pelajari Dokumentasi
-                            </a>
+                            </Link>
                         </div>
                     </section>
 
                     {/* Preview Papan Kanban */}
-                    <section className="max-w-5xl mx-auto px-4 sm:px-6 pb-16">
+                    <section className="max-w-5xl mx-auto px-4 sm:px-6 pb-14 sm:pb-16">
                         <div className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_8px_30px_rgb(15,23,42,0.04)] p-4 sm:p-6">
                             {/* Header Proyek Preview */}
-                            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100">
-                                <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-4 mb-5 border-b border-slate-100">
+                                <div className="flex flex-wrap items-center gap-2">
                                     <h2 className="text-sm sm:text-base font-bold text-slate-900">
                                         Sprint Q2 — Peluncuran Produk
                                     </h2>
@@ -216,7 +161,7 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
                                             <span className="text-[11px] text-slate-400">12 Mei</span>
                                         </div>
                                         <p className="text-xs font-semibold text-slate-800">
-                                            Buat ruang kerja & struktur proyek
+                                            Buat ruang kerja &amp; struktur proyek
                                         </p>
                                     </div>
                                 </div>
@@ -227,9 +172,9 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
                     <div className="border-t border-slate-100" />
 
                     {/* 3 Kartu Fitur */}
-                    <section id="fitur" className="max-w-5xl mx-auto px-4 sm:px-6 py-14">
+                    <section id="fitur" className="max-w-5xl mx-auto px-4 sm:px-6 py-12 sm:py-14">
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                            <div className="rounded-xl border border-slate-200/80 bg-white p-6">
+                            <div className="rounded-xl border border-slate-200/80 bg-white p-5 sm:p-6">
                                 <div className="w-9 h-9 rounded-lg bg-indigo-50 text-[#3B30D1] flex items-center justify-center mb-4">
                                     <Columns3 className="w-4 h-4" />
                                 </div>
@@ -241,7 +186,7 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
                                 </p>
                             </div>
 
-                            <div className="rounded-xl border border-slate-200/80 bg-white p-6">
+                            <div className="rounded-xl border border-slate-200/80 bg-white p-5 sm:p-6">
                                 <div className="w-9 h-9 rounded-lg bg-indigo-50 text-[#3B30D1] flex items-center justify-center mb-4">
                                     <KeyRound className="w-4 h-4" />
                                 </div>
@@ -253,7 +198,7 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
                                 </p>
                             </div>
 
-                            <div className="rounded-xl border border-slate-200/80 bg-white p-6">
+                            <div className="rounded-xl border border-slate-200/80 bg-white p-5 sm:p-6">
                                 <div className="w-9 h-9 rounded-lg bg-indigo-50 text-[#3B30D1] flex items-center justify-center mb-4">
                                     <UserCheck className="w-4 h-4" />
                                 </div>
@@ -268,9 +213,9 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
                     </section>
 
                     {/* CTA Section */}
-                    <section className="max-w-4xl mx-auto px-4 sm:px-6 pb-16">
-                        <div className="rounded-2xl border border-slate-200/70 bg-slate-50/70 px-6 py-10 text-center">
-                            <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+                    <section className="max-w-4xl mx-auto px-4 sm:px-6 pb-14 sm:pb-16">
+                        <div className="rounded-2xl border border-slate-200/70 bg-slate-50/70 px-5 sm:px-6 py-8 sm:py-10 text-center">
+                            <h2 className="text-lg sm:text-2xl font-bold text-slate-900">
                                 Siap merapikan alur kerja tim Anda?
                             </h2>
                             <p className="mt-2 text-xs sm:text-sm text-slate-500">
@@ -279,10 +224,10 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
 
                             <div className="mt-6">
                                 <Link
-                                    href={canRegister ? route('register') : (canLogin ? route('login') : '#')}
+                                    href={auth?.user ? '/dashboard' : '/register'}
                                     className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] text-white text-xs sm:text-sm font-semibold shadow-sm transition"
                                 >
-                                    Daftar Sekarang
+                                    {auth?.user ? 'Buka Dashboard' : 'Daftar Sekarang'}
                                 </Link>
                             </div>
                         </div>
@@ -293,14 +238,14 @@ export default function Welcome({ auth, canLogin = true, canRegister = true }) {
                 <footer className="border-t border-slate-100 bg-white">
                     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
                         <span>© 2025 TaskFlow. All rights reserved.</span>
-                        <div className="flex items-center gap-5">
+                        <div className="flex flex-wrap justify-center items-center gap-4 sm:gap-5">
                             <Link href="/" className="hover:text-slate-600 transition">Home</Link>
-                            <a href="#fitur" className="hover:text-slate-600 transition">Documentation</a>
+                            <Link href="/documentation" className="hover:text-slate-600 transition">Documentation</Link>
                             {canLogin && (
-                                <Link href={route('login')} className="hover:text-slate-600 transition">Login</Link>
+                                <Link href="/login" className="hover:text-slate-600 transition">Login</Link>
                             )}
                             {canRegister && (
-                                <Link href={route('register')} className="hover:text-slate-600 transition">Register</Link>
+                                <Link href="/register" className="hover:text-slate-600 transition">Register</Link>
                             )}
                         </div>
                     </div>
