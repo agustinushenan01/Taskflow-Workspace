@@ -47,6 +47,12 @@ export default function Board({
     const [searchQuery, setSearchQuery] = useState("");
     const [feedback, setFeedback] = useState("");
 
+    // State Modal Undang Anggota
+    const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+    const [inviteIdentifier, setInviteIdentifier] = useState("");
+    const [inviteSending, setInviteSending] = useState(false);
+    const [inviteError, setInviteError] = useState("");
+
     const [tasks, setTasks] = useState(
         Array.isArray(initialTasks) ? initialTasks : [],
     );
@@ -103,6 +109,48 @@ export default function Board({
         navigator.clipboard?.writeText(joinCode);
         setCopiedCode(true);
         setTimeout(() => setCopiedCode(false), 2000);
+    };
+
+    const openInviteModal = () => {
+        setInviteIdentifier("");
+        setInviteError("");
+        setIsInviteModalOpen(true);
+    };
+
+    const handleSendInvite = (e) => {
+        e.preventDefault();
+        const trimmed = inviteIdentifier.trim();
+        if (!trimmed) {
+            setInviteError(
+                "Masukkan email atau username anggota terlebih dahulu.",
+            );
+            return;
+        }
+        if (!activeProject?.id) return;
+
+        setInviteSending(true);
+        setInviteError("");
+
+        router.post(
+            `/projects/${activeProject.id}/invite`,
+            { identifier: trimmed },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setInviteSending(false);
+                    setIsInviteModalOpen(false);
+                    setInviteIdentifier("");
+                    setFeedback(`Undangan berhasil dikirim ke "${trimmed}".`);
+                },
+                onError: (errs) => {
+                    setInviteSending(false);
+                    setInviteError(
+                        errs?.identifier ||
+                            "Gagal mengirim undangan. Periksa email atau username.",
+                    );
+                },
+            },
+        );
     };
 
     const visibleTasks = useMemo(() => {
@@ -663,12 +711,7 @@ export default function Board({
 
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            handleCopyCode();
-                                            setFeedback(
-                                                `Kode undangan ${joinCode} disalin untuk dibagikan ke anggota tim.`,
-                                            );
-                                        }}
+                                        onClick={openInviteModal}
                                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
                                     >
                                         <UserPlus className="w-3.5 h-3.5 text-slate-500" />
@@ -739,12 +782,7 @@ export default function Board({
 
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                handleCopyCode();
-                                                setFeedback(
-                                                    `Kode undangan ${joinCode} disalin.`,
-                                                );
-                                            }}
+                                            onClick={openInviteModal}
                                             aria-label="Undang anggota"
                                             className="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 flex items-center justify-center"
                                         >
@@ -1394,6 +1432,132 @@ export default function Board({
                         </Link>
                     </div>
                 </nav>
+
+                {/* MODAL UNDANG ANGGOTA */}
+                {isInviteModalOpen && (
+                    <div
+                        onClick={(e) => {
+                            if (e.target === e.currentTarget) {
+                                setIsInviteModalOpen(false);
+                            }
+                        }}
+                        className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+                    >
+                        <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 shadow-2xl">
+                            <div className="flex items-center justify-between mb-5">
+                                <h2 className="text-base font-bold text-slate-900">
+                                    Undang Anggota
+                                </h2>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsInviteModalOpen(false)}
+                                    aria-label="Tutup modal undang anggota"
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+
+                            <form
+                                onSubmit={handleSendInvite}
+                                className="space-y-4"
+                            >
+                                <div>
+                                    <label
+                                        htmlFor="invite_identifier"
+                                        className="block text-xs font-semibold text-slate-800 mb-1.5"
+                                    >
+                                        Undang via Email atau Username
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                        <input
+                                            id="invite_identifier"
+                                            type="text"
+                                            value={inviteIdentifier}
+                                            onChange={(e) => {
+                                                setInviteIdentifier(
+                                                    e.target.value,
+                                                );
+                                                if (inviteError)
+                                                    setInviteError("");
+                                            }}
+                                            placeholder="Contoh: nama@email.com atau @username"
+                                            className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-[#3B30D1] focus:ring-1 focus:ring-[#3B30D1] transition"
+                                        />
+                                        <button
+                                            type="submit"
+                                            disabled={inviteSending}
+                                            className="px-3.5 py-2 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition"
+                                        >
+                                            {inviteSending
+                                                ? "Mengirim..."
+                                                : "Kirim Undangan"}
+                                        </button>
+                                    </div>
+                                    {inviteError && (
+                                        <p className="mt-1.5 text-[11px] text-rose-600">
+                                            {inviteError}
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div className="relative flex items-center py-0.5">
+                                    <div className="flex-1 border-t border-slate-200/80" />
+                                    <span className="px-3 text-[11px] text-slate-400">
+                                        atau
+                                    </span>
+                                    <div className="flex-1 border-t border-slate-200/80" />
+                                </div>
+
+                                <div>
+                                    <span className="block text-xs font-semibold text-slate-800 mb-1.5">
+                                        Kode Undangan Proyek
+                                    </span>
+                                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5">
+                                        <span className="font-mono text-xs font-bold tracking-wider text-slate-900">
+                                            {joinCode}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyCode}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 shrink-0 transition"
+                                        >
+                                            {copiedCode ? (
+                                                <>
+                                                    <Check className="w-3 h-3 text-emerald-600" />
+                                                    <span className="text-emerald-600">
+                                                        Tersalin
+                                                    </span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Copy className="w-3 h-3 text-slate-500" />
+                                                    <span>Salin Kode</span>
+                                                </>
+                                            )}
+                                        </button>
+                                    </div>
+                                    <p className="mt-1.5 text-[11px] text-slate-500">
+                                        Bagikan kode ini kepada anggota tim
+                                        untuk bergabung melalui Dashboard.
+                                    </p>
+                                </div>
+
+                                <div className="pt-2 flex items-center justify-end">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setIsInviteModalOpen(false)
+                                        }
+                                        className="px-4 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
+                                    >
+                                        Tutup
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                )}
 
                 {/* MODAL TAMBAH TUGAS BARU */}
                 {isAddTaskOpen && (

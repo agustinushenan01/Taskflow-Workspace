@@ -21,36 +21,60 @@ class ProjectController extends Controller
     {
         $user = $request->user();
 
-        $projects = Project::with(['owner', 'members', 'tasks'])
+        $projectModels = Project::with(['owner', 'members', 'tasks'])
             ->where('owner_id', $user->id)
             ->orWhereHas('members', fn($q) => $q->where('users.id', $user->id))
             ->latest()
-            ->get()
-            ->map(function (Project $project) {
-                $totalTasks = $project->tasks->count();
-                $doneTasks = $project->tasks->where('column', 'done')->count();
-                $progress = $totalTasks > 0
-                    ? (int) round(($doneTasks / $totalTasks) * 100)
-                    : 0;
+            ->get();
 
-                return [
-                    'id' => $project->id,
-                    'title' => $project->name,
-                    'description' => $project->description ?? 'Ruang kerja proyek di TaskFlow.',
-                    'shortDescription' => str($project->description ?? 'Ruang kerja proyek di TaskFlow.')->limit(70),
-                    'status' => $project->status ?? 'Aktif',
-                    'tag' => 'Workspace',
-                    'progressLabel' => 'Kemajuan',
-                    'progress' => $progress,
-                    'deadline' => optional($project->deadline)->format('d M Y') ?? '-',
-                    'joinCode' => $project->join_code,
-                    'members' => $this->buildProjectMembers($project),
-                    'extraCount' => null,
-                ];
-            });
+        $uniqueMemberIds = collect();
+        foreach ($projectModels as $proj) {
+            if ($proj->owner_id) {
+                $uniqueMemberIds->push((int) $proj->owner_id);
+            }
+            foreach ($proj->members as $member) {
+                $uniqueMemberIds->push((int) $member->id);
+            }
+        }
+
+        $inProgressTasksCount = $projectModels->sum(function (Project $proj) {
+            return $proj->tasks->where('column', 'in_progress')->count();
+        });
+
+        $teamMembersCount = $uniqueMemberIds->unique()->count();
+
+        $projects = $projectModels->map(function (Project $project) use ($user) {
+            $totalTasks = $project->tasks->count();
+            $doneTasks = $project->tasks->where('column', 'done')->count();
+            $progress = $totalTasks > 0
+                ? (int) round(($doneTasks / $totalTasks) * 100)
+                : 0;
+
+            return [
+                'id' => $project->id,
+                'title' => $project->name,
+                'description' => $project->description ?? 'Ruang kerja proyek di TaskFlow.',
+                'shortDescription' => str($project->description ?? 'Ruang kerja proyek di TaskFlow.')->limit(70),
+                'status' => $project->status ?? 'Aktif',
+                'tag' => 'Workspace',
+                'progressLabel' => 'Kemajuan',
+                'progress' => $progress,
+                'deadline' => optional($project->deadline)->format('d M Y') ?? '-',
+                'joinCode' => $project->join_code,
+                'is_owner' => (int) $project->owner_id === (int) $user->id,
+                'owner_name' => optional($project->owner)->name ?? 'Owner Proyek',
+                'members' => $this->buildProjectMembers($project),
+                'extraCount' => null,
+            ];
+        });
 
         return Inertia::render('Dashboard', [
             'initialProjects' => $projects,
+            'dashboardStats' => [
+                'activeProjects' => $projectModels->where('status', 'Aktif')->count(),
+                'inProgressTasks' => $inProgressTasksCount,
+                'teamMembers' => $teamMembersCount,
+            ],
         ]);
     }
 
@@ -146,38 +170,33 @@ class ProjectController extends Controller
     public function storeTask(Request $request, Project $project): RedirectResponse
     {
         $validated = $request->validate([
-            'title' => ['required', 'string', 'max:120'],
-            'description' => ['nullable', 'string', 'max:1000'],
+            'title' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string'],
             'column' => ['required', 'in:todo,in_progress,done'],
-            'priority' => ['required', 'in:Tinggi,Sedang,Rendah,Selesai'],
-            'due_date_label' => ['nullable', 'string', 'max:30'],
+            'priority' => ['required', 'string', 'max:50'],
+            'due_date_label' => ['nullable', 'string', 'max:100'],
             'assignees' => ['nullable', 'array'],
-            'assignees.*.id' => ['nullable'],
-            'assignees.*.name' => ['required_with:assignees', 'string', 'max:100'],
-            'assignees.*.initials' => ['required_with:assignees', 'string', 'max:5'],
-            'assignees.*.color' => ['nullable', 'string', 'max:50'],
             'tags' => ['nullable', 'array'],
-            'tags.*' => ['string', 'max:30'],
         ]);
 
         $user = $request->user();
         $actorName = $user->name ?? 'Anggota';
-        $assigneesList = $validated['assignees'] ?? [];
+        $assigneesList = is_array($validated['assignees'] ?? null) ? $validated['assignees'] : [];
         $primaryInitials = $assigneesList[0]['initials'] ?? null;
 
-        Task::create([
+        $task = Task::create([
             'project_id' => $project->id,
             'user_id' => $user->id,
             'last_actor_name' => $actorName,
             'last_activity_label' => "membuat tugas \"{$validated['title']}\"",
             'title' => $validated['title'],
-            'description' => $validated['description'] ?? null,
+            'description' => $validated['description'] ?? '',
             'column' => $validated['column'],
-            'priority' => $validated['column'] === 'done' ? 'Selesai' : $validated['priority'],
-            'due_date_label' => $validated['due_date_label'] ?: null,
+            'priority' => $validated['priority'],
+            'due_date_label' => $validated['due_date_label'] ?? null,
             'assignee_initials' => $primaryInitials,
             'assignees' => $assigneesList,
-            'tags' => $validated['tags'] ?? [],
+            'tags' => is_array($validated['tags'] ?? null) ? $validated['tags'] : [],
         ]);
 
         return back();
@@ -273,8 +292,8 @@ class ProjectController extends Controller
             'due_date_label' => ['nullable', 'string', 'max:30'],
             'assignees' => ['nullable', 'array'],
             'assignees.*.id' => ['nullable'],
-            'assignees.*.name' => ['required_with:assignees', 'string', 'max:100'],
-            'assignees.*.initials' => ['required_with:assignees', 'string', 'max:5'],
+            'assignees.*.name' => ['nullable', 'string', 'max:100'],
+            'assignees.*.initials' => ['nullable', 'string', 'max:5'],
             'assignees.*.color' => ['nullable', 'string', 'max:50'],
             'tags' => ['nullable', 'array'],
             'tags.*' => ['string', 'max:30'],
@@ -301,6 +320,35 @@ class ProjectController extends Controller
         $task->touch();
 
         return back();
+    }
+
+    public function inviteMember(Request $request, Project $project): RedirectResponse
+    {
+        $validated = $request->validate([
+            'identifier' => ['required', 'string', 'max:150'],
+        ]);
+
+        $raw = trim($validated['identifier']);
+        $username = ltrim($raw, '@');
+
+        $targetUser = \App\Models\User::query()
+            ->where('email', $raw)
+            ->orWhere('name', $username)
+            ->first();
+
+        if (!$targetUser) {
+            return back()->withErrors([
+                'identifier' => 'Pengguna dengan email atau username tersebut tidak ditemukan.',
+            ]);
+        }
+
+        if ((int) $project->owner_id !== (int) $targetUser->id) {
+            $project->members()->syncWithoutDetaching([
+                $targetUser->id => ['role' => 'member'],
+            ]);
+        }
+
+        return back()->with('success', "Anggota \"{$targetUser->name}\" berhasil ditambahkan ke proyek.");
     }
 
     public function destroyTask(Request $request, Project $project, Task $task): RedirectResponse

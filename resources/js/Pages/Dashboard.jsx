@@ -8,6 +8,7 @@ import {
     FolderKanban,
     KeyRound,
     LayoutGrid,
+    Lock,
     MoreVertical,
     Pencil,
     Plus,
@@ -21,12 +22,69 @@ import {
 import ProfileDropdown from "@/Components/ProfileDropdown";
 import JoinProjectModal from "@/Components/JoinProjectModal";
 
-export default function Dashboard({ initialProjects = [] }) {
+export default function Dashboard({
+    initialProjects = [],
+    dashboardStats = null,
+}) {
     const { props } = usePage();
     const userName = props?.auth?.user?.name || "Siti Rahma";
 
+    const [projects, setProjects] = useState(
+        Array.isArray(initialProjects) ? initialProjects : [],
+    );
+    const [activeFilter, setActiveFilter] = useState("Semua");
+    const [searchQuery, setSearchQuery] = useState("");
+    const [joinCodeInput, setJoinCodeInput] = useState("");
+    const [feedbackMessage, setFeedbackMessage] = useState("");
+    const [mobileBottomTab, setMobileBottomTab] = useState("dashboard");
+    const [joinModalOpen, setJoinModalOpen] = useState(false);
+    const [openMenuProjectId, setOpenMenuProjectId] = useState(null);
     const [joinProcessing, setJoinProcessing] = useState(false);
     const [joinError, setJoinError] = useState("");
+    const [deniedProject, setDeniedProject] = useState(null);
+
+    const handleEditProjectClick = (project) => {
+        setOpenMenuProjectId(null);
+        if (project?.is_owner) {
+            router.visit(`/projects/${project.id}/edit`);
+            return;
+        }
+        setDeniedProject(project);
+    };
+
+    useEffect(() => {
+        if (Array.isArray(initialProjects)) {
+            setProjects(initialProjects);
+        }
+    }, [initialProjects]);
+
+    const activeProjectsCount =
+        dashboardStats?.activeProjects ??
+        projects.filter((p) => p.status === "Aktif").length;
+
+    const inProgressTasksCount = useMemo(() => {
+        if (typeof dashboardStats?.inProgressTasks === "number") {
+            return dashboardStats.inProgressTasks;
+        }
+        return projects.reduce(
+            (sum, p) => sum + (Number(p.inProgressTasksCount) || 0),
+            0,
+        );
+    }, [dashboardStats?.inProgressTasks, projects]);
+
+    const teamMembersCount = useMemo(() => {
+        if (typeof dashboardStats?.teamMembers === "number") {
+            return dashboardStats.teamMembers;
+        }
+        const ids = new Set();
+        projects.forEach((p) => {
+            (p.members || []).forEach((m) => {
+                if (m?.id != null) ids.add(String(m.id));
+                else if (m?.name) ids.add(m.name.trim().toLowerCase());
+            });
+        });
+        return ids.size;
+    }, [dashboardStats?.teamMembers, projects]);
 
     const handleOpenJoinModalWithCode = (e) => {
         e.preventDefault();
@@ -59,23 +117,6 @@ export default function Dashboard({ initialProjects = [] }) {
         );
     };
 
-    const [projects, setProjects] = useState(
-        Array.isArray(initialProjects) ? initialProjects : [],
-    );
-    const [activeFilter, setActiveFilter] = useState("Semua");
-    const [searchQuery, setSearchQuery] = useState("");
-    const [joinCodeInput, setJoinCodeInput] = useState("");
-    const [feedbackMessage, setFeedbackMessage] = useState("");
-    const [mobileBottomTab, setMobileBottomTab] = useState("dashboard");
-    const [joinModalOpen, setJoinModalOpen] = useState(false);
-    const [openMenuProjectId, setOpenMenuProjectId] = useState(null);
-
-    useEffect(() => {
-        if (Array.isArray(initialProjects)) {
-            setProjects(initialProjects);
-        }
-    }, [initialProjects]);
-
     const handleDeleteProject = (project) => {
         setOpenMenuProjectId(null);
         if (!window.confirm(`Hapus proyek "${project.title}"?`)) return;
@@ -105,11 +146,6 @@ export default function Dashboard({ initialProjects = [] }) {
         });
     }, [projects, activeFilter, searchQuery]);
 
-    const activeProjectsCount = projects.filter(
-        (p) => p.status === "Aktif",
-    ).length;
-
-
     const getStatusBadgeStyle = (status) => {
         if (status === "Aktif") {
             return "bg-indigo-50 text-[#3B30D1] border-indigo-100";
@@ -130,6 +166,61 @@ export default function Dashboard({ initialProjects = [] }) {
 
     return (
         <>
+            {deniedProject && (
+                <div
+                    onClick={(e) => {
+                        if (e.target === e.currentTarget) {
+                            setDeniedProject(null);
+                        }
+                    }}
+                    className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+                >
+                    <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200/90 p-6 shadow-2xl text-center">
+                        <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-3.5">
+                            <Lock className="w-5 h-5" />
+                        </div>
+
+                        <h2 className="text-base font-bold text-slate-900">
+                            Akses Dibatasi
+                        </h2>
+                        <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
+                            Maaf, Anda tidak memiliki izin untuk mengedit proyek
+                            ini. Hanya pemilik (Owner) proyek yang dapat
+                            mengubah detail atau pengaturan proyek.
+                        </p>
+
+                        <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3 text-left space-y-1.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">
+                                    Peran Anda:
+                                </span>
+                                <span className="font-bold text-slate-900">
+                                    Anggota (Member)
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">
+                                    Akses Diperlukan:
+                                </span>
+                                <span className="font-bold text-slate-900">
+                                    Owner Proyek
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="mt-5 flex justify-end">
+                            <button
+                                type="button"
+                                onClick={() => setDeniedProject(null)}
+                                className="px-4 py-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold transition"
+                            >
+                                Mengerti
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <Head title="Dashboard — TaskFlow" />
 
             <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col pb-20 md:pb-0">
@@ -341,6 +432,7 @@ export default function Dashboard({ initialProjects = [] }) {
                             </p>
                         </div>
 
+                        {/* KARTU TUGAS BERJALAN */}
                         <div className="rounded-xl border border-slate-200/80 bg-white md:border-0 md:rounded-none p-3 md:p-5">
                             <div className="flex items-center justify-between gap-1 mb-2 md:mb-1">
                                 <span className="md:hidden w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -350,13 +442,13 @@ export default function Dashboard({ initialProjects = [] }) {
                                     TUGAS BERJALAN
                                 </span>
                                 <span className="md:hidden px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 text-[10px] font-semibold">
-                                    0
+                                    {inProgressTasksCount}
                                 </span>
                             </div>
 
                             <div className="flex items-baseline gap-1.5 mt-1">
                                 <span className="text-2xl md:text-3xl font-bold text-slate-900">
-                                    0
+                                    {inProgressTasksCount}
                                 </span>
                                 <span className="hidden md:inline text-xs text-slate-400">
                                     sedang diproses
@@ -368,6 +460,7 @@ export default function Dashboard({ initialProjects = [] }) {
                             </p>
                         </div>
 
+                        {/* KARTU ANGGOTA TIM */}
                         <div className="rounded-xl border border-slate-200/80 bg-white md:border-0 md:rounded-none p-3 md:p-5">
                             <div className="flex items-center justify-between gap-1 mb-2 md:mb-1">
                                 <span className="md:hidden w-7 h-7 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
@@ -377,13 +470,13 @@ export default function Dashboard({ initialProjects = [] }) {
                                     ANGGOTA TIM
                                 </span>
                                 <span className="md:hidden px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
-                                    {hasAnyProjects ? 1 : 0}
+                                    {teamMembersCount}
                                 </span>
                             </div>
 
                             <div className="flex items-baseline gap-1.5 mt-1">
                                 <span className="text-2xl md:text-3xl font-bold text-slate-900">
-                                    {hasAnyProjects ? 1 : 0}
+                                    {teamMembersCount}
                                 </span>
                                 <span className="hidden md:inline text-xs text-slate-400">
                                     rekan aktif
@@ -540,20 +633,20 @@ export default function Dashboard({ initialProjects = [] }) {
                                                         {openMenuProjectId ===
                                                             project.id && (
                                                             <div className="absolute right-0 mt-1 w-32 rounded-xl border border-slate-200 bg-white py-1 shadow-lg z-20 text-xs">
-                                                                <Link
-                                                                    href={`/projects/${project.id}/edit`}
+                                                                <button
+                                                                    type="button"
                                                                     onClick={() =>
-                                                                        setOpenMenuProjectId(
-                                                                            null,
+                                                                        handleEditProjectClick(
+                                                                            project,
                                                                         )
                                                                     }
-                                                                    className="flex items-center gap-2 px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium"
+                                                                    className="w-full flex items-center gap-2 px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium text-left"
                                                                 >
                                                                     <Pencil className="w-3.5 h-3.5 text-slate-500" />
                                                                     <span>
                                                                         Edit
                                                                     </span>
-                                                                </Link>
+                                                                </button>
                                                                 <button
                                                                     type="button"
                                                                     onClick={() =>
@@ -764,9 +857,9 @@ export default function Dashboard({ initialProjects = [] }) {
                 <JoinProjectModal
                     open={joinModalOpen}
                     onClose={() => {
-        setJoinModalOpen(false);
-        setJoinError("");
-    }}
+                        setJoinModalOpen(false);
+                        setJoinError("");
+                    }}
                     initialCode={joinCodeInput}
                     processing={joinProcessing}
                     errorMessage={joinError}
