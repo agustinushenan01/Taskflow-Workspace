@@ -324,31 +324,46 @@ class ProjectController extends Controller
 
     public function inviteMember(Request $request, Project $project): RedirectResponse
     {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
         $validated = $request->validate([
             'identifier' => ['required', 'string', 'max:150'],
+            'role' => ['nullable', 'string', 'max:80'],
         ]);
 
         $raw = trim($validated['identifier']);
         $username = ltrim($raw, '@');
+        $role = $validated['role'] ?? 'Anggota (Editor)';
 
         $targetUser = \App\Models\User::query()
             ->where('email', $raw)
             ->orWhere('name', $username)
             ->first();
 
-        if (!$targetUser) {
-            return back()->withErrors([
-                'identifier' => 'Pengguna dengan email atau username tersebut tidak ditemukan.',
+        if ($targetUser) {
+            if ((int) $project->owner_id !== (int) $targetUser->id) {
+                $project->members()->syncWithoutDetaching([
+                    $targetUser->id => ['role' => $role],
+                ]);
+            }
+
+            return back()->with('success', "Anggota \"{$targetUser->name}\" berhasil ditambahkan ke proyek.");
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('project_invitations')) {
+            \Illuminate\Support\Facades\DB::table('project_invitations')->insert([
+                'project_id' => $project->id,
+                'invited_by' => $request->user()->id,
+                'identifier' => $raw,
+                'role' => $role,
+                'status' => 'pending',
+                'last_sent_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
             ]);
         }
 
-        if ((int) $project->owner_id !== (int) $targetUser->id) {
-            $project->members()->syncWithoutDetaching([
-                $targetUser->id => ['role' => 'member'],
-            ]);
-        }
-
-        return back()->with('success', "Anggota \"{$targetUser->name}\" berhasil ditambahkan ke proyek.");
+        return back()->with('success', "Undangan dikirim ke \"{$raw}\".");
     }
 
     public function destroyTask(Request $request, Project $project, Task $task): RedirectResponse
@@ -437,6 +452,17 @@ class ProjectController extends Controller
             ->with('success', "Berhasil bergabung ke proyek \"{$project->name}\".");
     }
 
+    public function resetJoinCode(Request $request, Project $project): RedirectResponse
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
+        $project->update([
+            'join_code' => $this->generateUniqueJoinCode(),
+        ]);
+
+        return back()->with('success', 'Kode undangan proyek berhasil diperbarui.');
+    }
+
     private function generateUniqueJoinCode(): string
     {
         do {
@@ -481,5 +507,212 @@ class ProjectController extends Controller
                 'color' => $palette[$index % count($palette)],
             ];
         })->all();
+    }
+
+    public function team(Request $request, ?string $identifier = null): Response
+    {
+        $user = $request->user();
+
+        $userProjects = Project::with(['owner', 'members', 'tasks'])
+            ->where('owner_id', $user->id)
+            ->orWhereHas('members', fn($q) => $q->where('users.id', $user->id))
+            ->latest()
+            ->get();
+
+        $targetKey = trim((string) ($identifier ?? $request->query('code') ?? $request->query('project') ?? ''));
+        $normalizedKey = strtoupper(preg_replace('/[^A-Z0-9]/', '', $targetKey));
+
+        $activeProjectModel = null;
+        if ($targetKey !== '') {
+            if (ctype_digit($targetKey)) {
+                $activeProjectModel = $userProjects->firstWhere('id', (int) $targetKey);
+            }
+
+            if (!$activeProjectModel && $normalizedKey !== '') {
+                $activeProjectModel = $userProjects->first(function ($proj) use ($targetKey, $normalizedKey) {
+                    $projCodeNorm = strtoupper(preg_replace('/[^A-Z0-9]/', '', (string) $proj->join_code));
+                    return strcasecmp((string) $proj->join_code, $targetKey) === 0
+                        || ($projCodeNorm !== '' && $projCodeNorm === $normalizedKey);
+                });
+            }
+        }
+
+        if (!$activeProjectModel) {
+            $activeProjectModel = $userProjects->first();
+        }
+
+        $projectList = $userProjects->map(function (Project $item) {
+            return [
+                'id' => $item->id,
+                'title' => $item->name,
+                'join_code' => $item->join_code,
+            ];
+        });
+
+        $teamData = null;
+        if ($activeProjectModel) {
+            $activeProjectModel->loadMissing(['owner', 'members', 'tasks']);
+            $isOwner = (int) $activeProjectModel->owner_id === (int) $user->id;
+
+            // Hitung beban tugas aktif (todo & in_progress) per anggota
+            $activeTasks = $activeProjectModel->tasks->whereIn('column', ['todo', 'in_progress']);
+            $maxActiveTasks = max(1, $activeTasks->count());
+
+            $rawMembers = collect();
+            if ($activeProjectModel->owner) {
+                $rawMembers->push([
+                    'user' => $activeProjectModel->owner,
+                    'role_badge' => 'Owner / Admin',
+                    'role_label' => 'Admin',
+                    'is_owner_row' => true,
+                ]);
+            }
+            foreach ($activeProjectModel->members as $m) {
+                if (!$rawMembers->contains(fn($item) => (int) $item['user']->id === (int) $m->id)) {
+                    $rawMembers->push([
+                        'user' => $m,
+                        'role_badge' => ucfirst($m->pivot->role ?? 'Anggota'),
+                        'role_label' => ucfirst($m->pivot->role ?? 'Anggota'),
+                        'is_owner_row' => false,
+                    ]);
+                }
+            }
+
+            $palette = [
+                'bg-indigo-100 text-indigo-700',
+                'bg-emerald-100 text-emerald-700',
+                'bg-amber-100 text-amber-700',
+                'bg-sky-100 text-sky-700',
+                'bg-rose-100 text-rose-700',
+            ];
+
+            $membersFormatted = $rawMembers->values()->map(function ($entry, $idx) use ($activeTasks, $maxActiveTasks, $palette) {
+                $u = $entry['user'];
+                $words = preg_split('/\s+/', trim($u->name ?? 'TF'));
+                $initials = count($words) >= 2
+                    ? strtoupper(mb_substr($words[0], 0, 1) . mb_substr($words[1], 0, 1))
+                    : strtoupper(mb_substr($u->name ?? 'TF', 0, 2));
+
+                $assignedCount = $activeTasks->filter(function ($task) use ($u) {
+                    if ((int) $task->user_id === (int) $u->id) {
+                        return true;
+                    }
+                    $list = is_array($task->assignees) ? $task->assignees : [];
+                    return collect($list)->contains(function ($a) use ($u) {
+                        return (isset($a['id']) && (int) $a['id'] === (int) $u->id)
+                            || (isset($a['name']) && mb_strtolower(trim($a['name'])) === mb_strtolower(trim($u->name ?? '')));
+                    });
+                })->count();
+
+                $loadPercent = min(100, (int) round(($assignedCount / $maxActiveTasks) * 100));
+
+                $lastSeenText = 'Baru saja';
+                if ($u->updated_at) {
+                    $diffMinutes = $u->updated_at->diffInMinutes(now());
+                    if ($diffMinutes <= 5) {
+                        $lastSeenText = 'Online';
+                    } elseif ($diffMinutes < 60) {
+                        $lastSeenText = "{$diffMinutes} menit lalu";
+                    } elseif ($u->updated_at->diffInHours(now()) < 24) {
+                        $lastSeenText = $u->updated_at->diffInHours(now()) . ' jam lalu';
+                    } elseif ($u->updated_at->isYesterday()) {
+                        $lastSeenText = 'Kemarin';
+                    } else {
+                        $lastSeenText = $u->updated_at->format('d M Y');
+                    }
+                }
+
+                return [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'initials' => $initials,
+                    'color' => $palette[$idx % count($palette)],
+                    'role_badge' => $entry['role_badge'],
+                    'role_label' => $entry['role_label'],
+                    'is_owner_row' => $entry['is_owner_row'],
+                    'active_tasks_count' => $assignedCount,
+                    'load_percent' => $loadPercent,
+                    'status_text' => $lastSeenText,
+                    'is_online' => $lastSeenText === 'Online',
+                ];
+            })->all();
+
+            $pendingInvitations = \Illuminate\Support\Facades\Schema::hasTable('project_invitations')
+                ? \Illuminate\Support\Facades\DB::table('project_invitations')
+                ->where('project_id', $activeProjectModel->id)
+                ->where('status', 'pending')
+                ->orderByDesc('id')
+                ->get()
+                ->map(function ($inv) {
+                    $sentAt = $inv->last_sent_at ? \Carbon\Carbon::parse($inv->last_sent_at) : \Carbon\Carbon::parse($inv->created_at);
+                    $timeLabel = $sentAt->isYesterday()
+                        ? 'Terkirim kemarin'
+                        : 'Terkirim ' . $sentAt->diffForHumans();
+
+                    return [
+                        'id' => $inv->id,
+                        'identifier' => $inv->identifier,
+                        'role' => $inv->role,
+                        'time_label' => $timeLabel,
+                    ];
+                })->all()
+                : [];
+
+            $teamData = [
+                'id' => $activeProjectModel->id,
+                'title' => $activeProjectModel->name,
+                'join_code' => $activeProjectModel->join_code,
+                'is_owner' => $isOwner,
+                'members' => $membersFormatted,
+                'invitations' => $pendingInvitations,
+            ];
+        }
+
+        return Inertia::render('Projects/Team', [
+            'activeProject' => $teamData,
+            'projects' => $projectList,
+        ]);
+    }
+
+    public function resendInvitation(Request $request, Project $project, int $invitation): RedirectResponse
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('project_invitations')) {
+            \Illuminate\Support\Facades\DB::table('project_invitations')
+                ->where('id', $invitation)
+                ->where('project_id', $project->id)
+                ->update([
+                    'last_sent_at' => now(),
+                    'updated_at' => now(),
+                ]);
+        }
+
+        return back()->with('success', 'Undangan berhasil dikirim ulang.');
+    }
+
+    public function cancelInvitation(Request $request, Project $project, int $invitation): RedirectResponse
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('project_invitations')) {
+            \Illuminate\Support\Facades\DB::table('project_invitations')
+                ->where('id', $invitation)
+                ->where('project_id', $project->id)
+                ->delete();
+        }
+
+        return back()->with('success', 'Undangan dibatalkan.');
+    }
+
+    public function removeMember(Request $request, Project $project, int $member): RedirectResponse
+    {
+        abort_if((int) $project->owner_id !== (int) $request->user()->id, 403);
+        abort_if((int) $project->owner_id === $member, 403);
+
+        $project->members()->detach($member);
+
+        return back()->with('success', 'Anggota berhasil dikeluarkan dari proyek.');
     }
 }

@@ -251,12 +251,12 @@ export default function Dashboard({
                                 >
                                     Papan Tugas
                                 </Link>
-                                <a
-                                    href="#kolaborasi-instan"
+                                <Link
+                                    href="/team"
                                     className="px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium transition"
                                 >
                                     Tim &amp; Undangan
-                                </a>
+                                </Link>
                             </nav>
                         </div>
 
@@ -602,9 +602,19 @@ export default function Dashboard({
                                                         >
                                                             {project.status}
                                                         </span>
-                                                        <span className="px-2 py-0.5 rounded bg-indigo-50/70 text-[#3B30D1] font-mono text-[10px] font-semibold">
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                router.visit(
+                                                                    `/team/${encodeURIComponent(project.joinCode)}`,
+                                                                );
+                                                            }}
+                                                            title="Kelola Tim & Undangan proyek ini"
+                                                            className="px-2 py-0.5 rounded bg-indigo-50/70 hover:bg-indigo-100 text-[#3B30D1] font-mono text-[10px] font-semibold transition"
+                                                        >
                                                             {project.joinCode}
-                                                        </span>
+                                                        </button>
                                                     </div>
 
                                                     <div
@@ -831,8 +841,8 @@ export default function Dashboard({
                             <span>Papan</span>
                         </Link>
 
-                        <a
-                            href="#kolaborasi-instan"
+                        <Link
+                            href="/team"
                             onClick={() => setMobileBottomTab("tim")}
                             className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
                                 mobileBottomTab === "tim"
@@ -842,7 +852,7 @@ export default function Dashboard({
                         >
                             <Users className="w-4 h-4 mb-0.5" />
                             <span>Tim</span>
-                        </a>
+                        </Link>
 
                         <Link
                             href="/profile"

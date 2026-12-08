@@ -497,7 +497,11 @@ export default function Board({
                                     Papan Tugas
                                 </Link>
                                 <Link
-                                    href="/dashboard#kolaborasi-instan"
+                                    href={
+                                        activeProject?.id
+                                            ? `/projects/${activeProject.id}/team`
+                                            : "/team"
+                                    }
                                     className="px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium transition"
                                 >
                                     Tim &amp; Undangan
@@ -1416,7 +1420,11 @@ export default function Board({
                         </Link>
 
                         <Link
-                            href="/dashboard#kolaborasi-instan"
+                            href={
+                                activeProject?.id
+                                    ? `/projects/${activeProject.id}/team`
+                                    : "/team"
+                            }
                             className="flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium text-slate-500 hover:text-slate-900 transition"
                         >
                             <Users className="w-4 h-4 mb-0.5" />
