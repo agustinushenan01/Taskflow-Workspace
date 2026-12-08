@@ -94,11 +94,8 @@ class ProjectController extends Controller
             ->where('project_id', $activeProjectModel->id)
             ->latest()
             ->get()
-            ->map(function (Task $task) use ($user, $members) {
-                $taskAssignees = is_array($task->assignees) && count($task->assignees) > 0
-                    ? $task->assignees
-                    : (!empty($members) ? [$members[0]] : []);
-
+            ->map(function (Task $task) use ($user) {
+                $taskAssignees = is_array($task->assignees) ? $task->assignees : [];
                 $taskTags = is_array($task->tags) ? $task->tags : [];
                 $actorName = $task->last_actor_name ?? optional($task->user)->name ?? 'Anggota';
 
@@ -111,11 +108,12 @@ class ProjectController extends Controller
                     'title' => $task->title,
                     'description' => $task->description ?? 'Tugas pada papan Kanban proyek.',
                     'dueDate' => $task->due_date_label ?: '-',
+                    'rawDueDate' => $task->due_date_label ?: '',
                     'comments' => 0,
                     'attachments' => 0,
                     'subtasksDone' => $task->column === 'done' ? 1 : 0,
                     'subtasksTotal' => 1,
-                    'assigneeInitials' => $task->assignee_initials ?: 'TF',
+                    'assigneeInitials' => $task->assignee_initials ?: '',
                     'isMine' => (int) $task->user_id === (int) $user->id,
                     'lastActorName' => $actorName,
                 ];
@@ -130,16 +128,18 @@ class ProjectController extends Controller
             ->first()
             : null;
 
-        $latestActivity = $latestTaskModel ? [
+        $latestActivity = session('latestActivityOverride') ?? ($latestTaskModel ? [
             'actor_name' => $latestTaskModel->last_actor_name ?: (optional($latestTaskModel->user)->name ?: 'Anggota'),
             'description' => $latestTaskModel->last_activity_label ?: "memperbarui tugas \"{$latestTaskModel->title}\"",
-        ] : null;
+        ] : null);
 
         return Inertia::render('Projects/Board', [
             'activeProject' => $activeProject,
             'projects' => $projectList,
             'initialTasks' => $projectTasks,
             'latestActivity' => $latestActivity,
+            'currentUserId' => $user->id,
+            'currentUserName' => $user->name,
         ]);
     }
 
@@ -152,6 +152,7 @@ class ProjectController extends Controller
             'priority' => ['required', 'in:Tinggi,Sedang,Rendah,Selesai'],
             'due_date_label' => ['nullable', 'string', 'max:30'],
             'assignees' => ['nullable', 'array'],
+            'assignees.*.id' => ['nullable'],
             'assignees.*.name' => ['required_with:assignees', 'string', 'max:100'],
             'assignees.*.initials' => ['required_with:assignees', 'string', 'max:5'],
             'assignees.*.color' => ['nullable', 'string', 'max:50'],
@@ -161,17 +162,8 @@ class ProjectController extends Controller
 
         $user = $request->user();
         $actorName = $user->name ?? 'Anggota';
-        $defaultInitials = strtoupper(substr($actorName, 0, 2));
-
-        $assigneesList = !empty($validated['assignees'])
-            ? $validated['assignees']
-            : [[
-                'name' => $actorName,
-                'initials' => $defaultInitials,
-                'color' => 'bg-indigo-100 text-indigo-700',
-            ]];
-
-        $primaryInitials = $assigneesList[0]['initials'] ?? $defaultInitials;
+        $assigneesList = $validated['assignees'] ?? [];
+        $primaryInitials = $assigneesList[0]['initials'] ?? null;
 
         Task::create([
             'project_id' => $project->id,
@@ -182,7 +174,7 @@ class ProjectController extends Controller
             'description' => $validated['description'] ?? null,
             'column' => $validated['column'],
             'priority' => $validated['column'] === 'done' ? 'Selesai' : $validated['priority'],
-            'due_date_label' => $validated['due_date_label'] ?? null,
+            'due_date_label' => $validated['due_date_label'] ?: null,
             'assignee_initials' => $primaryInitials,
             'assignees' => $assigneesList,
             'tags' => $validated['tags'] ?? [],
@@ -267,6 +259,64 @@ class ProjectController extends Controller
         $project->delete();
 
         return redirect()->route('dashboard')->with('success', 'Proyek berhasil dihapus.');
+    }
+
+    public function updateTask(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:120'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'column' => ['required', 'in:todo,in_progress,done'],
+            'priority' => ['required', 'in:Tinggi,Sedang,Rendah,Selesai'],
+            'due_date_label' => ['nullable', 'string', 'max:30'],
+            'assignees' => ['nullable', 'array'],
+            'assignees.*.id' => ['nullable'],
+            'assignees.*.name' => ['required_with:assignees', 'string', 'max:100'],
+            'assignees.*.initials' => ['required_with:assignees', 'string', 'max:5'],
+            'assignees.*.color' => ['nullable', 'string', 'max:50'],
+            'tags' => ['nullable', 'array'],
+            'tags.*' => ['string', 'max:30'],
+        ]);
+
+        $user = $request->user();
+        $actorName = $user->name ?? 'Anggota';
+        $assigneesList = $validated['assignees'] ?? [];
+        $primaryInitials = $assigneesList[0]['initials'] ?? null;
+        $nextPriority = $validated['column'] === 'done' ? 'Selesai' : $validated['priority'];
+
+        $task->update([
+            'title' => $validated['title'],
+            'description' => $validated['description'] ?? null,
+            'column' => $validated['column'],
+            'priority' => $nextPriority,
+            'due_date_label' => $validated['due_date_label'] ?: null,
+            'assignee_initials' => $primaryInitials,
+            'assignees' => $assigneesList,
+            'tags' => $validated['tags'] ?? [],
+            'last_actor_name' => $actorName,
+            'last_activity_label' => "mengedit tugas \"{$validated['title']}\"",
+        ]);
+        $task->touch();
+
+        return back();
+    }
+
+    public function destroyTask(Request $request, Project $project, Task $task): RedirectResponse
+    {
+        abort_if((int) $task->project_id !== (int) $project->id, 404);
+
+        $user = $request->user();
+        $actorName = $user->name ?? 'Anggota';
+        $taskTitle = $task->title;
+
+        $task->delete();
+
+        return back()->with('latestActivityOverride', [
+            'actor_name' => $actorName,
+            'description' => "menghapus tugas \"{$taskTitle}\"",
+        ]);
     }
 
     public function create(): Response
@@ -373,8 +423,8 @@ class ProjectController extends Controller
         return $users->values()->map(function ($u, $index) use ($palette) {
             $words = preg_split('/\s+/', trim($u->name ?? 'TF'));
             $initials = count($words) >= 2
-                ? strtoupper(substr($words[0], 0, 1) . substr($words[1], 0, 1))
-                : strtoupper(substr($u->name ?? 'TF', 0, 2));
+                ? strtoupper(mb_substr($words[0], 0, 1) . mb_substr($words[1], 0, 1))
+                : strtoupper(mb_substr($u->name ?? 'TF', 0, 2));
 
             return [
                 'id' => $u->id,

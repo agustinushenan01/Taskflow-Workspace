@@ -16,10 +16,12 @@ import {
     MoreHorizontal,
     MoreVertical,
     Paperclip,
+    Pencil,
     Plus,
     Search,
     Sparkles,
     SquareKanban,
+    Trash2,
     User,
     UserPlus,
     Users,
@@ -28,13 +30,6 @@ import {
 
 const AVAILABLE_TAGS = ["Frontend", "Backend", "UI/UX", "API"];
 
-const MEMBER_PALETTE = [
-    "bg-indigo-100 text-indigo-700",
-    "bg-emerald-100 text-emerald-700",
-    "bg-amber-100 text-amber-700",
-    "bg-sky-100 text-sky-700",
-];
-
 export default function Board({
     activeProject = null,
     projects = [],
@@ -42,7 +37,9 @@ export default function Board({
     latestActivity = null,
 }) {
     const { props } = usePage();
+    const currentUserId = props?.auth?.user?.id ?? null;
     const currentUserName = props?.auth?.user?.name || "Pengguna";
+    const normalizedUserName = (currentUserName || "").trim().toLowerCase();
 
     const [copiedCode, setCopiedCode] = useState(false);
     const [filterMode, setFilterMode] = useState("Semua");
@@ -54,6 +51,21 @@ export default function Board({
         Array.isArray(initialTasks) ? initialTasks : [],
     );
     const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
+
+    // State menu titik 3 & modal edit berdasarkan task.id
+    const [openTaskMenuId, setOpenTaskMenuId] = useState(null);
+    const [editingTask, setEditingTask] = useState(null);
+    const [editProcessing, setEditProcessing] = useState(false);
+    const [editErrors, setEditErrors] = useState({});
+    const [editForm, setEditForm] = useState({
+        title: "",
+        description: "",
+        column: "todo",
+        priority: "Sedang",
+        due_date_label: "",
+        assignees: [],
+        tags: [],
+    });
 
     const teamMembers = useMemo(() => {
         return Array.isArray(activeProject?.members)
@@ -75,6 +87,13 @@ export default function Board({
         setTasks(Array.isArray(initialTasks) ? initialTasks : []);
     }, [initialTasks, activeProject?.id]);
 
+    useEffect(() => {
+        if (!openTaskMenuId) return;
+        const handleCloseMenu = () => setOpenTaskMenuId(null);
+        document.addEventListener("click", handleCloseMenu);
+        return () => document.removeEventListener("click", handleCloseMenu);
+    }, [openTaskMenuId]);
+
     const joinCode = activeProject?.join_code || "TF-94K2L";
     const projectTitle = activeProject?.title || "Proyek";
     const projectDeadline = activeProject?.deadline || "-";
@@ -88,7 +107,25 @@ export default function Board({
 
     const visibleTasks = useMemo(() => {
         return tasks.filter((task) => {
-            if (filterMode === "Tugas Saya" && !task.isMine) return false;
+            if (filterMode === "Tugas Saya") {
+                const list = Array.isArray(task.assignees)
+                    ? task.assignees
+                    : [];
+                const assignedToCurrentUser = list.some((member) => {
+                    const sameId =
+                        currentUserId != null &&
+                        member?.id != null &&
+                        String(member.id) === String(currentUserId);
+                    const sameName =
+                        normalizedUserName !== "" &&
+                        String(member?.name || "")
+                            .trim()
+                            .toLowerCase() === normalizedUserName;
+                    return sameId || sameName;
+                });
+                if (!assignedToCurrentUser) return false;
+            }
+
             const q = searchQuery.trim().toLowerCase();
             if (!q) return true;
             return (
@@ -97,7 +134,7 @@ export default function Board({
                 (task.tags || []).some((t) => t.toLowerCase().includes(q))
             );
         });
-    }, [tasks, filterMode, searchQuery]);
+    }, [tasks, filterMode, searchQuery, currentUserId, normalizedUserName]);
 
     const todoTasks = visibleTasks.filter((t) => t.column === "todo");
     const inProgressTasks = visibleTasks.filter(
@@ -114,17 +151,125 @@ export default function Board({
 
     const openAddTaskModal = (columnKey = "todo") => {
         reset();
-        const firstMember = teamMembers[0] ? [teamMembers[0]] : [];
         setData({
             title: "",
             description: "",
             column: columnKey,
             priority: columnKey === "done" ? "Selesai" : "Sedang",
             due_date_label: "",
-            assignees: firstMember,
+            assignees: [],
             tags: [],
         });
         setIsAddTaskOpen(true);
+    };
+
+    const openEditTaskModal = (task) => {
+        setOpenTaskMenuId(null);
+        setEditErrors({});
+        setEditingTask(task);
+        setEditForm({
+            title: task.title || "",
+            description: task.description || "",
+            column: task.column || "todo",
+            priority:
+                task.priority === "Selesai"
+                    ? "Sedang"
+                    : task.priority || "Sedang",
+            due_date_label: task.rawDueDate || "",
+            assignees: Array.isArray(task.assignees) ? task.assignees : [],
+            tags: Array.isArray(task.tags) ? task.tags : [],
+        });
+    };
+
+    const toggleEditAssignee = (member) => {
+        const exists = editForm.assignees.some(
+            (a) => a.initials === member.initials,
+        );
+        setEditForm((prev) => ({
+            ...prev,
+            assignees: exists
+                ? prev.assignees.filter((a) => a.initials !== member.initials)
+                : [...prev.assignees, member],
+        }));
+    };
+
+    const toggleEditTag = (tagName) => {
+        setEditForm((prev) => ({
+            ...prev,
+            tags: prev.tags.includes(tagName)
+                ? prev.tags.filter((t) => t !== tagName)
+                : [...prev.tags, tagName],
+        }));
+    };
+
+    const handleUpdateTask = (e) => {
+        e.preventDefault();
+        if (!activeProject?.id || !editingTask?.id || !editForm.title.trim()) {
+            return;
+        }
+
+        setEditProcessing(true);
+        setEditErrors({});
+
+        const payload = {
+            ...editForm,
+            priority:
+                editForm.column === "done" ? "Selesai" : editForm.priority,
+        };
+
+        router.put(
+            `/projects/${activeProject.id}/tasks/${editingTask.id}`,
+            payload,
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setTasks((prev) =>
+                        prev.map((item) =>
+                            item.id === editingTask.id
+                                ? {
+                                      ...item,
+                                      title: payload.title,
+                                      description: payload.description,
+                                      column: payload.column,
+                                      priority: payload.priority,
+                                      dueDate: payload.due_date_label || "-",
+                                      rawDueDate: payload.due_date_label || "",
+                                      assignees: payload.assignees,
+                                      assigneeInitials:
+                                          payload.assignees[0]?.initials || "",
+                                      tags: payload.tags,
+                                      lastActorName: currentUserName,
+                                  }
+                                : item,
+                        ),
+                    );
+                    setEditProcessing(false);
+                    setEditingTask(null);
+                    setFeedback(
+                        `Tugas "${payload.title}" berhasil diperbarui.`,
+                    );
+                },
+                onError: (errs) => {
+                    setEditProcessing(false);
+                    setEditErrors(errs || {});
+                },
+            },
+        );
+    };
+
+    const handleDeleteTask = (task) => {
+        setOpenTaskMenuId(null);
+        if (!activeProject?.id || !task?.id) return;
+        if (!window.confirm(`Hapus tugas "${task.title}"?`)) return;
+
+        setTasks((prev) => prev.filter((item) => item.id !== task.id));
+
+        router.delete(`/projects/${activeProject.id}/tasks/${task.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setFeedback(`Tugas "${task.title}" berhasil dihapus.`);
+            },
+        });
     };
 
     const toggleAssignee = (member) => {
@@ -197,6 +342,47 @@ export default function Board({
         }
     };
 
+    const renderTaskMenu = (task) => {
+        const isOpen = openTaskMenuId === task.id;
+        return (
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <button
+                    type="button"
+                    onClick={() =>
+                        setOpenTaskMenuId((prev) =>
+                            prev === task.id ? null : task.id,
+                        )
+                    }
+                    aria-label={`Opsi tugas ${task.title}`}
+                    className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                >
+                    <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+
+                {isOpen && (
+                    <div className="absolute right-0 mt-1 w-28 rounded-xl border border-slate-200 bg-white py-1 shadow-lg z-30 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => openEditTaskModal(task)}
+                            className="w-full flex items-center gap-2 px-3 py-1.5 text-slate-700 hover:bg-slate-50 font-medium text-left"
+                        >
+                            <Pencil className="w-3.5 h-3.5 text-slate-500" />
+                            <span>Edit</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleDeleteTask(task)}
+                            className="w-full flex items-center gap-2 px-3 py-1.5 text-rose-600 hover:bg-rose-50 font-medium text-left"
+                        >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                        </button>
+                    </div>
+                )}
+            </div>
+        );
+    };
+
     const getPriorityBadgeStyle = (priority) => {
         if (priority === "Tinggi") {
             return "bg-rose-50 text-rose-600 border-rose-100";
@@ -229,11 +415,6 @@ export default function Board({
             : mobileTab === "done"
               ? "Done"
               : "In Progress";
-
-    const latestActorDisplay =
-        latestActivity?.actor_name ||
-        tasks[0]?.lastActorName ||
-        currentUserName;
 
     return (
         <>
@@ -728,25 +909,16 @@ export default function Board({
                                                         const taskAssignees =
                                                             Array.isArray(
                                                                 task.assignees,
-                                                            ) &&
-                                                            task.assignees
-                                                                .length > 0
+                                                            )
                                                                 ? task.assignees
-                                                                : [
-                                                                      {
-                                                                          initials:
-                                                                              task.assigneeInitials ||
-                                                                              "TF",
-                                                                          color: "bg-indigo-100 text-[#3B30D1]",
-                                                                      },
-                                                                  ];
+                                                                : [];
 
                                                         return (
                                                             <article
                                                                 key={task.id}
                                                                 className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.02)] hover:border-slate-300 transition space-y-2.5"
                                                             >
-                                                                <div className="flex items-center justify-between gap-2">
+                                                                <div className="flex items-center justify-between gap-1.5">
                                                                     <div className="flex items-center gap-1.5 flex-wrap">
                                                                         <span
                                                                             className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getPriorityBadgeStyle(
@@ -778,35 +950,41 @@ export default function Board({
                                                                         )}
                                                                     </div>
 
-                                                                    <select
-                                                                        aria-label={`Pindahkan ${task.title}`}
-                                                                        value={
-                                                                            task.column
-                                                                        }
-                                                                        onChange={(
-                                                                            e,
-                                                                        ) =>
-                                                                            moveTaskColumn(
-                                                                                task.id,
-                                                                                e
-                                                                                    .target
-                                                                                    .value,
-                                                                            )
-                                                                        }
-                                                                        className="text-[10px] rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-slate-600 outline-none"
-                                                                    >
-                                                                        <option value="todo">
-                                                                            To
-                                                                            Do
-                                                                        </option>
-                                                                        <option value="in_progress">
-                                                                            In
-                                                                            Progress
-                                                                        </option>
-                                                                        <option value="done">
-                                                                            Done
-                                                                        </option>
-                                                                    </select>
+                                                                    <div className="flex items-center gap-1 shrink-0">
+                                                                        <select
+                                                                            aria-label={`Pindahkan ${task.title}`}
+                                                                            value={
+                                                                                task.column
+                                                                            }
+                                                                            onChange={(
+                                                                                e,
+                                                                            ) =>
+                                                                                moveTaskColumn(
+                                                                                    task.id,
+                                                                                    e
+                                                                                        .target
+                                                                                        .value,
+                                                                                )
+                                                                            }
+                                                                            className="text-[10px] rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-slate-600 outline-none"
+                                                                        >
+                                                                            <option value="todo">
+                                                                                To
+                                                                                Do
+                                                                            </option>
+                                                                            <option value="in_progress">
+                                                                                In
+                                                                                Progress
+                                                                            </option>
+                                                                            <option value="done">
+                                                                                Done
+                                                                            </option>
+                                                                        </select>
+
+                                                                        {renderTaskMenu(
+                                                                            task,
+                                                                        )}
+                                                                    </div>
                                                                 </div>
 
                                                                 <div>
@@ -870,30 +1048,33 @@ export default function Board({
                                                                         )}
                                                                     </div>
 
-                                                                    <div className="flex items-center -space-x-1.5">
-                                                                        {taskAssignees.map(
-                                                                            (
-                                                                                member,
-                                                                                idx,
-                                                                            ) => (
-                                                                                <span
-                                                                                    key={`${task.id}-${member.initials}-${idx}`}
-                                                                                    title={
-                                                                                        member.name ||
-                                                                                        member.initials
-                                                                                    }
-                                                                                    className={`w-5 h-5 rounded-full ring-2 ring-white text-[9px] font-bold flex items-center justify-center ${
-                                                                                        member.color ||
-                                                                                        "bg-indigo-100 text-[#3B30D1]"
-                                                                                    }`}
-                                                                                >
-                                                                                    {
-                                                                                        member.initials
-                                                                                    }
-                                                                                </span>
-                                                                            ),
-                                                                        )}
-                                                                    </div>
+                                                                    {taskAssignees.length >
+                                                                        0 && (
+                                                                        <div className="flex items-center -space-x-1.5">
+                                                                            {taskAssignees.map(
+                                                                                (
+                                                                                    member,
+                                                                                    idx,
+                                                                                ) => (
+                                                                                    <span
+                                                                                        key={`${task.id}-${member.initials}-${idx}`}
+                                                                                        title={
+                                                                                            member.name ||
+                                                                                            member.initials
+                                                                                        }
+                                                                                        className={`w-6 h-6 rounded-full ring-2 ring-white text-[9px] font-bold flex items-center justify-center ${
+                                                                                            member.color ||
+                                                                                            "bg-indigo-100 text-[#3B30D1]"
+                                                                                        }`}
+                                                                                    >
+                                                                                        {
+                                                                                            member.initials
+                                                                                        }
+                                                                                    </span>
+                                                                                ),
+                                                                            )}
+                                                                        </div>
+                                                                    )}
                                                                 </div>
                                                             </article>
                                                         );
@@ -950,18 +1131,11 @@ export default function Board({
                                                   )
                                                 : 0;
 
-                                        const taskAssignees =
-                                            Array.isArray(task.assignees) &&
-                                            task.assignees.length > 0
-                                                ? task.assignees
-                                                : [
-                                                      {
-                                                          initials:
-                                                              task.assigneeInitials ||
-                                                              "TF",
-                                                          color: "bg-indigo-100 text-[#3B30D1]",
-                                                      },
-                                                  ];
+                                        const taskAssignees = Array.isArray(
+                                            task.assignees,
+                                        )
+                                            ? task.assignees
+                                            : [];
 
                                         return (
                                             <article
@@ -989,25 +1163,28 @@ export default function Board({
                                                         )}
                                                     </div>
 
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            moveTaskColumn(
-                                                                task.id,
-                                                                task.column ===
-                                                                    "todo"
-                                                                    ? "in_progress"
-                                                                    : task.column ===
-                                                                        "in_progress"
-                                                                      ? "done"
-                                                                      : "todo",
-                                                            )
-                                                        }
-                                                        aria-label="Ubah status tugas"
-                                                        className="p-1 text-slate-400 hover:text-slate-700"
-                                                    >
-                                                        <MoreVertical className="w-4 h-4" />
-                                                    </button>
+                                                    <div className="flex items-center gap-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                moveTaskColumn(
+                                                                    task.id,
+                                                                    task.column ===
+                                                                        "todo"
+                                                                        ? "in_progress"
+                                                                        : task.column ===
+                                                                            "in_progress"
+                                                                          ? "done"
+                                                                          : "todo",
+                                                                )
+                                                            }
+                                                            aria-label="Ubah status tugas"
+                                                            className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] text-slate-600"
+                                                        >
+                                                            Pindah
+                                                        </button>
+                                                        {renderTaskMenu(task)}
+                                                    </div>
                                                 </div>
 
                                                 <div>
@@ -1065,27 +1242,33 @@ export default function Board({
                                                         </span>
                                                     </div>
 
-                                                    <div className="flex items-center -space-x-1.5">
-                                                        {taskAssignees.map(
-                                                            (member, idx) => (
-                                                                <span
-                                                                    key={`${task.id}-${member.initials}-${idx}`}
-                                                                    title={
-                                                                        member.name ||
-                                                                        member.initials
-                                                                    }
-                                                                    className={`w-6 h-6 rounded-full ring-2 ring-white text-[10px] font-bold flex items-center justify-center ${
-                                                                        member.color ||
-                                                                        "bg-indigo-100 text-[#3B30D1]"
-                                                                    }`}
-                                                                >
-                                                                    {
-                                                                        member.initials
-                                                                    }
-                                                                </span>
-                                                            ),
-                                                        )}
-                                                    </div>
+                                                    {taskAssignees.length >
+                                                        0 && (
+                                                        <div className="flex items-center -space-x-1.5">
+                                                            {taskAssignees.map(
+                                                                (
+                                                                    member,
+                                                                    idx,
+                                                                ) => (
+                                                                    <span
+                                                                        key={`${task.id}-${member.initials}-${idx}`}
+                                                                        title={
+                                                                            member.name ||
+                                                                            member.initials
+                                                                        }
+                                                                        className={`w-6 h-6 rounded-full ring-2 ring-white text-[10px] font-bold flex items-center justify-center ${
+                                                                            member.color ||
+                                                                            "bg-indigo-100 text-[#3B30D1]"
+                                                                        }`}
+                                                                    >
+                                                                        {
+                                                                            member.initials
+                                                                        }
+                                                                    </span>
+                                                                ),
+                                                            )}
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </article>
                                         );
@@ -1492,6 +1675,297 @@ export default function Board({
                                         {processing
                                             ? "Menyimpan..."
                                             : "Simpan Tugas"}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                )}
+
+                {/* MODAL EDIT TUGAS BERDASARKAN ID */}
+                {editingTask && (
+                    <div
+                        onClick={(e) => {
+                            if (e.target === e.currentTarget) {
+                                setEditingTask(null);
+                            }
+                        }}
+                        className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+                    >
+                        <div className="w-full max-w-lg rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 shadow-2xl">
+                            <div className="flex items-center justify-between mb-4">
+                                <h2 className="text-base font-bold text-slate-900">
+                                    Edit Tugas
+                                </h2>
+                                <button
+                                    type="button"
+                                    onClick={() => setEditingTask(null)}
+                                    aria-label="Tutup modal edit"
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+
+                            <form
+                                onSubmit={handleUpdateTask}
+                                className="space-y-3.5"
+                            >
+                                <div>
+                                    <label
+                                        htmlFor="edit_task_title"
+                                        className="block text-[11px] font-bold text-slate-800 mb-1"
+                                    >
+                                        Judul Tugas
+                                    </label>
+                                    <input
+                                        id="edit_task_title"
+                                        type="text"
+                                        required
+                                        value={editForm.title}
+                                        onChange={(e) =>
+                                            setEditForm((prev) => ({
+                                                ...prev,
+                                                title: e.target.value,
+                                            }))
+                                        }
+                                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs outline-none focus:border-[#3B30D1] focus:ring-1 focus:ring-[#3B30D1]"
+                                    />
+                                    {editErrors.title && (
+                                        <p className="mt-1 text-xs text-rose-600">
+                                            {editErrors.title}
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <label
+                                        htmlFor="edit_task_description"
+                                        className="block text-[11px] font-bold text-slate-800 mb-1"
+                                    >
+                                        Deskripsi Tugas
+                                    </label>
+                                    <textarea
+                                        id="edit_task_description"
+                                        rows={3}
+                                        value={editForm.description}
+                                        onChange={(e) =>
+                                            setEditForm((prev) => ({
+                                                ...prev,
+                                                description: e.target.value,
+                                            }))
+                                        }
+                                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs outline-none focus:border-[#3B30D1] focus:ring-1 focus:ring-[#3B30D1]"
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label
+                                            htmlFor="edit_task_column"
+                                            className="block text-[11px] font-bold text-slate-800 mb-1"
+                                        >
+                                            Status Kolom
+                                        </label>
+                                        <select
+                                            id="edit_task_column"
+                                            value={editForm.column}
+                                            onChange={(e) =>
+                                                setEditForm((prev) => ({
+                                                    ...prev,
+                                                    column: e.target.value,
+                                                }))
+                                            }
+                                            className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 outline-none focus:border-[#3B30D1]"
+                                        >
+                                            <option value="todo">To Do</option>
+                                            <option value="in_progress">
+                                                In Progress
+                                            </option>
+                                            <option value="done">Done</option>
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label
+                                            htmlFor="edit_task_priority"
+                                            className="block text-[11px] font-bold text-slate-800 mb-1"
+                                        >
+                                            Prioritas
+                                        </label>
+                                        <select
+                                            id="edit_task_priority"
+                                            value={editForm.priority}
+                                            onChange={(e) =>
+                                                setEditForm((prev) => ({
+                                                    ...prev,
+                                                    priority: e.target.value,
+                                                }))
+                                            }
+                                            className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 outline-none focus:border-[#3B30D1]"
+                                        >
+                                            <option value="Rendah">
+                                                Rendah
+                                            </option>
+                                            <option value="Sedang">
+                                                Sedang
+                                            </option>
+                                            <option value="Tinggi">
+                                                Tinggi
+                                            </option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label
+                                            htmlFor="edit_task_due_date"
+                                            className="block text-[11px] font-bold text-slate-800 mb-1"
+                                        >
+                                            Tenggat Waktu
+                                        </label>
+                                        <input
+                                            id="edit_task_due_date"
+                                            type="date"
+                                            value={editForm.due_date_label}
+                                            onChange={(e) =>
+                                                setEditForm((prev) => ({
+                                                    ...prev,
+                                                    due_date_label:
+                                                        e.target.value,
+                                                }))
+                                            }
+                                            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs text-slate-700 outline-none focus:border-[#3B30D1]"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label
+                                            htmlFor="edit_task_assignees_select"
+                                            className="block text-[11px] font-bold text-slate-800 mb-1"
+                                        >
+                                            Tugaskan ke Anggota
+                                        </label>
+                                        <select
+                                            id="edit_task_assignees_select"
+                                            value=""
+                                            onChange={(e) => {
+                                                const selected =
+                                                    teamMembers.find(
+                                                        (m) =>
+                                                            m.initials ===
+                                                            e.target.value,
+                                                    );
+                                                if (selected)
+                                                    toggleEditAssignee(
+                                                        selected,
+                                                    );
+                                            }}
+                                            className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 outline-none focus:border-[#3B30D1]"
+                                        >
+                                            <option value="">
+                                                {editForm.assignees.length > 0
+                                                    ? `${editForm.assignees.length} anggota dipilih...`
+                                                    : "Pilih anggota tim..."}
+                                            </option>
+                                            {teamMembers.map((member) => {
+                                                const isSelected =
+                                                    editForm.assignees.some(
+                                                        (a) =>
+                                                            a.initials ===
+                                                            member.initials,
+                                                    );
+                                                return (
+                                                    <option
+                                                        key={member.initials}
+                                                        value={member.initials}
+                                                    >
+                                                        {isSelected ? "✓ " : ""}
+                                                        {member.name} (
+                                                        {member.initials})
+                                                    </option>
+                                                );
+                                            })}
+                                        </select>
+
+                                        {editForm.assignees.length > 0 && (
+                                            <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                                {editForm.assignees.map(
+                                                    (member) => (
+                                                        <span
+                                                            key={
+                                                                member.initials
+                                                            }
+                                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[#3B30D1] text-[10px] font-semibold"
+                                                        >
+                                                            <span>
+                                                                {member.name}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    toggleEditAssignee(
+                                                                        member,
+                                                                    )
+                                                                }
+                                                                aria-label={`Hapus ${member.name}`}
+                                                                className="hover:text-rose-600"
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        </span>
+                                                    ),
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <span className="block text-[11px] font-bold text-slate-800 mb-1.5">
+                                        Label / Tag (Opsional)
+                                    </span>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        {AVAILABLE_TAGS.map((tag) => {
+                                            const active =
+                                                editForm.tags.includes(tag);
+                                            return (
+                                                <button
+                                                    key={tag}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        toggleEditTag(tag)
+                                                    }
+                                                    className={`px-3 py-1 rounded-md text-[11px] font-medium border transition ${
+                                                        active
+                                                            ? "bg-indigo-50 border-[#3B30D1] text-[#3B30D1] font-semibold"
+                                                            : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                                                    }`}
+                                                >
+                                                    {tag}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                <div className="pt-3 flex items-center justify-end gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingTask(null)}
+                                        className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition"
+                                    >
+                                        Batal
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={editProcessing}
+                                        className="px-4 py-2 rounded-lg bg-[#3B30D1] hover:bg-[#3126B5] disabled:opacity-60 text-white text-xs font-semibold shadow-2xs transition"
+                                    >
+                                        {editProcessing
+                                            ? "Menyimpan..."
+                                            : "Simpan Perubahan"}
                                     </button>
                                 </div>
                             </form>

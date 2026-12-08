@@ -64,6 +64,8 @@ Route::middleware('auth')->group(function () {
     Route::delete('/projects/{project}', [ProjectController::class, 'destroy'])->name('projects.destroy');
     Route::post('/projects/{project}/tasks', [ProjectController::class, 'storeTask'])->name('projects.tasks.store');
     Route::post('/projects/join', [ProjectController::class, 'joinByCode'])->name('projects.join');
+    Route::put('/projects/{project}/tasks/{task}', [ProjectController::class, 'updateTask'])->name('projects.tasks.update');
+    Route::delete('/projects/{project}/tasks/{task}', [ProjectController::class, 'destroyTask'])->name('projects.tasks.destroy');
     Route::patch('/projects/{project}/tasks/{task}/column', [ProjectController::class, 'updateTaskColumn'])->name('projects.tasks.column');
 });
 
